@@ -12,7 +12,7 @@ for it and uses the first IPv4 answer. A Garden address typed in Pond Settings
 
 ## `GET /api/hello`
 
-Sent by the Pond every 30 seconds while idle (every 3 seconds until Garden is ready).
+Sent by the Pond every 2 seconds while idle (every 3 seconds until Garden is ready).
 
 Request headers: `X-Bloom-Device: pond-a1b2c3`, `X-Bloom-Version: 0.1.0`.
 

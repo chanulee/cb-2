@@ -17,6 +17,12 @@ Garden delivers later versions over Wi-Fi.
 | **Stop** / BOOT | stop the answer that is being shown |
 | Gear at the top | Settings: brightness, Wi-Fi, firmware update |
 | Swipe right | back |
+| Hold **Speak** or BOOT for a second, in a session | go to the closing question now |
+
+In a session (started by touching a branch on the Garden's tree) the Pond reads each
+prompt as a wordstream and then leaves it on screen. After you speak, a circle swells
+and shrinks for 8 seconds: breathe with it. Then it shows three or four phrases from
+what you said; touch one. The ring around the rim fills as the session goes deeper.
 
 The line under the wordstream says what the Pond is waiting for: "Joining Wi-Fi...",
 "Looking for Garden...", "Garden is loading its models" or "Press to speak".
@@ -87,3 +93,7 @@ check on a device:
 3. **Touch layout.** Button and keyboard positions were set for the round 466 px
    screen without seeing it.
 4. **BOOT button.** GPIO 0 is read as the talk button.
+5. **Session screens.** The keyword buttons, the prompt text left on screen, the ring
+   and the breathing circle were laid out without seeing them. Compare each step with
+   the Pond in the browser (`http://<jetson>.local:8765/pond.html`), which shows what
+   the firmware is meant to do.
