@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bloom Pond in the browser</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: dark; background: #0c1110; color: #edf2ef; font: 15px/1.45 Inter, system-ui, sans-serif; }
+  body { margin: 0; padding: 24px; display: grid; justify-items: center; gap: 16px; }
+  #pond { width: 466px; height: 466px; max-width: 92vw; max-height: 92vw; border-radius: 50%; background: #050707; position: relative; overflow: hidden;
+          font: 600 34px Montserrat, Inter, system-ui, sans-serif; }
+  #ring { position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(#9de7ed var(--p, 0%), #1b2423 0); 
+          -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 7px), #000 calc(100% - 6px)); mask: radial-gradient(farthest-side, transparent calc(100% - 7px), #000 calc(100% - 6px)); }
+  #breath { position: absolute; left: 50%; top: 50%; width: 120px; height: 120px; margin: -60px; border-radius: 50%;
+            background: radial-gradient(#9de7ed55, #9de7ed11 60%, transparent 70%); display: none; }
+  #breath.on { display: block; animation: breathe 8s ease-in-out infinite; }
+  #breath.listening { display: block; animation: listen 1.2s ease-in-out infinite; }
+  @keyframes breathe { 0%, 100% { transform: scale(.6); } 50% { transform: scale(2.6); } }
+  @keyframes listen { 0%, 100% { transform: scale(.9); } 50% { transform: scale(1.15); } }
+  #word { position: absolute; top: 50%; left: 50%; white-space: pre; transform: translateY(-50%); }
+  #word b { color: #9de7ed; font-weight: 600; }
+  #full { position: absolute; left: 14%; right: 14%; top: 50%; transform: translateY(-50%); text-align: center; font: 500 21px/1.35 Inter, system-ui, sans-serif; color: #c9d4d0; }
+  #keys { position: absolute; left: 12%; right: 12%; top: 50%; transform: translateY(-50%); display: grid; gap: 10px; }
+  #keys button { font: 500 19px Inter, system-ui, sans-serif; border-radius: 26px; min-height: 52px; background: #131b1a; border: 1px solid #36504d; color: #edf2ef; cursor: pointer; }
+  #hint { position: absolute; bottom: 52px; width: 100%; text-align: center; font: 13px Inter, system-ui, sans-serif; color: #6f827d; }
+  #desk { width: min(560px, 100%); display: grid; gap: 8px; }
+  textarea { width: 100%; min-height: 96px; padding: 10px 12px; border: 1px solid #40514d; border-radius: 12px; background: #202927; color: inherit; font: inherit; }
+  button.act { min-height: 40px; padding: 0 14px; border: 1px solid #40514d; border-radius: 12px; background: #202927; color: inherit; font: inherit; cursor: pointer; }
+  button.primary { background: #9de7ed; border-color: #9de7ed; color: #071110; font-weight: 650; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .muted { color: #81918c; font-size: 13px; }
+  a { color: #9de7ed; }
+</style>
+</head>
+<body>
+<div id="pond"><div id="ring"></div><div id="breath"></div><div id="word"></div><div id="full"></div><div id="keys"></div><div id="hint"></div></div>
+<div id="desk">
+  <textarea id="say" placeholder="Type what you would say aloud, then press Done (or Ctrl+Enter)."></textarea>
+  <div class="row">
+    <button class="act primary" id="done">Done</button>
+    <button class="act" id="again">Show the question again</button>
+    <button class="act" id="finish">End (long press)</button>
+    <button class="act" id="start">New branch</button>
+    <span class="muted">This page stands in for the Pond. Choose a branch on the <a href="/tree.html" target="tree">tree</a>.</span>
+  </div>
+</div>
+<script>
+const DEVICE = 'pond-browser';
+const $ = id => document.getElementById(id);
+const headers = {'Content-Type': 'application/json', 'X-Bloom-Device': DEVICE, 'X-Bloom-Version': 'browser'};
+let wpm = 270, breath = 8, session = null, busy = false, streamTimer = null, lastPrompt = '';
+
+function clear() { clearTimeout(streamTimer); $('word').innerHTML = ''; $('full').textContent = ''; $('keys').innerHTML = ''; $('breath').className = ''; }
+function hint(text) { $('hint').textContent = text; }
+function bar(percent) { $('ring').style.setProperty('--p', `${percent}%`); }
+
+// One word at a time with a fixed pivot letter, as on the Pond; then the whole line stays.
+function wordstream(text, after) {
+  clear();
+  lastPrompt = text;
+  const words = text.split(/\s+/).filter(Boolean);
+  let index = 0;
+  (function next() {
+    if (index >= words.length) { $('word').innerHTML = ''; $('full').textContent = text; if (after) after(); return; }
+    const word = words[index++], pivot = Math.min(Math.floor((word.length + 2) / 4), word.length - 1);
+    $('word').innerHTML = `${word.slice(0, pivot)}<b>${word[pivot]}</b>${word.slice(pivot + 1)}`;
+    const probe = document.createElement('span');
+    probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;font:inherit';
+    probe.textContent = word.slice(0, pivot) + word[pivot].repeat(1);
+    $('pond').appendChild(probe);
+    const half = document.createElement('span');
+    half.style.cssText = probe.style.cssText; half.textContent = word[pivot]; $('pond').appendChild(half);
+    $('word').style.marginLeft = `-${probe.offsetWidth - half.offsetWidth / 2}px`;
+    probe.remove(); half.remove();
+    const pause = /[.?!]$/.test(word) ? 2.2 : /[,;:]$/.test(word) ? 1.5 : word.length > 8 ? 1.3 : 1;
+    streamTimer = setTimeout(next, 60000 / wpm * pause);
+  })();
+}
+
+function show(view) {
+  session = view;
+  if (!view) { clear(); bar(0); hint('Choose a branch on the Garden'); return; }
+  bar(view.progress);
+  if (view.stage === 'choose') {
+    clear();
+    hint('What do I want to look at?');
+    for (const keyword of view.keywords) {
+      const button = document.createElement('button');
+      button.textContent = keyword;
+      button.onclick = () => step('/api/session/focus', {keyword});
+      $('keys').appendChild(button);
+    }
+  } else if (view.stage === 'speak' && view.prompt !== lastPrompt) {
+    hint('');
+    wordstream(view.prompt, () => hint('speak, then Done'));
+  }
+}
+
+// Sends one step and plays the reply. The breathing lasts at least `breath` seconds,
+// however fast Garden answers: the pause is part of the ritual.
+async function step(path, body) {
+  if (busy) return;
+  busy = true;
+  clear();
+  $('breath').className = 'on';
+  hint('');
+  const started = Date.now();
+  let reply = null, problem = '';
+  try {
+    const response = await fetch(path, {method: 'POST', headers, body: JSON.stringify(body)});
+    for (const line of (await response.text()).split('\n').filter(Boolean)) {
+      const event = JSON.parse(line);
+      if (event.type === 'done') reply = event;
+      if (event.type === 'error') problem = event.message;
+      if (event.error) problem = event.error;
+    }
+  } catch (error) { problem = 'Garden is not answering.'; }
+  const wait = path === '/api/session/focus' ? 0 : Math.max(0, breath * 1000 - (Date.now() - started));
+  setTimeout(() => {
+    busy = false;
+    clear();
+    if (problem || !reply) { $('full').textContent = problem || 'No answer.'; lastPrompt = ''; return; }
+    if (!reply.session) { wordstream(reply.text); return; }                 // a free turn, no session
+    if (reply.session.stage === 'done') {
+      bar(100);
+      session = reply.session;
+      wordstream(reply.text, () => {
+        hint('Put the Pond back on the Garden');
+        setTimeout(() => { if (session === reply.session) show(null); }, 6000);
+      });
+      return;
+    }
+    lastPrompt = '';
+    show(reply.session);
+  }, wait);
+}
+
+$('done').onclick = () => {
+  const text = $('say').value.trim();
+  if (!text || busy) return;
+  $('say').value = '';
+  step('/api/text', {text});
+};
+$('say').addEventListener('keydown', event => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) $('done').click(); });
+$('again').onclick = () => { if (session && session.prompt) { lastPrompt = ''; show(session); } };
+$('finish').onclick = async () => {
+  const response = await fetch('/api/session/finish', {method: 'POST', headers, body: '{}'});
+  const data = await response.json();
+  if (data.session) show(data.session); else hint(data.error || '');
+};
+$('start').onclick = async () => {
+  const data = await (await fetch('/api/session/start', {method: 'POST', headers, body: JSON.stringify({branch: null})})).json();
+  lastPrompt = '';
+  show(data.session);
+};
+
+async function hello() {
+  if (busy) return;
+  try {
+    const data = await (await fetch('/api/hello', {headers})).json();
+    wpm = data.wpm; breath = data.breath_seconds;
+    if (!data.ready) { clear(); hint('Garden is loading its models'); return; }
+    if (busy) return;
+    if (data.session ? (!session || session.id !== data.session.id) : (session && session.stage !== 'done')) { lastPrompt = ''; show(data.session); }
+    else if (!data.session && !session && !$('full').textContent) show(null);
+  } catch (error) { hint('Looking for Garden...'); }
+}
+hello();
+setInterval(hello, 1500);
+</script>
+</body>
+</html>

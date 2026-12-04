@@ -94,6 +94,7 @@ def llm_command(config: dict, binary: Path, model: Path) -> list[str]:
         "--ctx-size", str(config["llm"]["ctx_size"]),
         "--threads", str(os.cpu_count() or 4),
         "--batch-size", "128", "--ubatch-size", "64", "--cache-ram", "0",
+        "--reasoning-budget", "0",      # no thinking before the answer; see pipeline.NO_THINKING
         *map(str, config["llm"]["extra_args"]),
     ]
 

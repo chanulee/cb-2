@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bloom Garden: tree</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: dark; background: #0c1110; color: #edf2ef; font: 17px/1.7 ui-monospace, "DejaVu Sans Mono", Menlo, monospace; }
+  body { margin: 0; padding: 28px 32px 90px; }
+  #tree { white-space: pre; overflow-x: auto; }
+  .line { display: block; }
+  .stem { color: #4f625d; }
+  .name { color: #9de7ed; cursor: pointer; padding: 4px 0; }
+  .name:hover, .name.chosen { background: #1c2a28; }
+  .said { color: #c9d4d0; }
+  .date { color: #5f726d; }
+  .grow { animation: grow 2.4s steps(40, end); display: inline-block; overflow: hidden; vertical-align: bottom; }
+  @keyframes grow { from { max-width: 0; } to { max-width: 100%; } }
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 14px 32px; background: #151c1a; border-top: 1px solid #2d3a37;
+         display: flex; gap: 16px; align-items: center; font: 15px Inter, system-ui, sans-serif; }
+  #status { flex: 1; color: #9fb0ab; }
+  button, a.button { border: 1px solid #40514d; border-radius: 12px; background: #202927; color: inherit; font: inherit;
+         min-height: 40px; padding: 8px 14px; cursor: pointer; text-decoration: none; }
+</style>
+</head>
+<body>
+<div id="tree"></div>
+<div id="bar">
+  <span id="status">Touch a branch to continue it, or start a new one.</span>
+  <button id="cancel" hidden>Stop this session</button>
+  <a class="button" href="/pond.html">Pond in the browser</a>
+  <a class="button" href="/">Dashboard</a>
+</div>
+<script>
+const treeBox = document.getElementById('tree'), statusBox = document.getElementById('status'), cancel = document.getElementById('cancel');
+let chosen = null, drawn = '', device = '';
+const escapeHtml = text => String(text).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const day = seconds => new Date(seconds * 1000).toLocaleDateString(undefined, {month: 'short', day: 'numeric'});
+
+// A session's twig is longer the deeper the thinking went. No number is shown.
+const twig = depth => '─'.repeat(2 + Math.round((depth || 0) / 8));
+
+function draw(data) {
+  const fresh = JSON.stringify(data.branches) + chosen;
+  if (fresh === drawn) return;
+  const grew = drawn !== '';
+  drawn = fresh;
+  const lines = ['<span class="line stem">bloom</span>', '<span class="line stem">│</span>'];
+  for (const branch of data.branches) {
+    lines.push(`<span class="line"><span class="stem">├─ </span><span class="name${branch.id === chosen ? ' chosen' : ''}" data-branch="${branch.id}">${escapeHtml(branch.name)}</span></span>`);
+    branch.sessions.forEach((session, index) => {
+      const last = index === branch.sessions.length - 1;
+      const text = `<span class="stem">${last ? '└' : '├'}${twig(session.depth)} </span><span class="said">${escapeHtml(session.closing)}</span>  <span class="date">${day(session.date)}</span>`;
+      lines.push(`<span class="line"><span class="stem">│  </span>${last && grew ? `<span class="grow">${text}</span>` : text}</span>`);
+    });
+    lines.push('<span class="line stem">│</span>');
+  }
+  lines.push(`<span class="line"><span class="stem">└─ </span><span class="name${chosen === '' ? ' chosen' : ''}" data-branch="">+ new branch</span></span>`);
+  treeBox.innerHTML = lines.join('');
+}
+
+function describe(data) {
+  const session = data.sessions[0];
+  cancel.hidden = !session;
+  if (!session) { chosen = null; statusBox.textContent = 'Touch a branch to continue it, or start a new one.'; return; }
+  device = session.device;
+  chosen = session.branch || '';
+  statusBox.textContent = !session.device ? 'Pick up the Pond.' : {
+    opening: 'The Pond is asking the first question.', socratic: 'Reflecting.', counter: 'Reflecting.',
+    compare: 'Reflecting.', closing: 'One sentence to close.', done: '',
+  }[session.kind] || 'Choosing a focus on the Pond.';
+}
+
+async function refresh() {
+  try {
+    const data = await (await fetch('/api/tree')).json();
+    describe(data);
+    draw(data);
+  } catch (error) { statusBox.textContent = 'Garden is not answering.'; }
+}
+
+treeBox.addEventListener('click', async event => {
+  const target = event.target.closest('[data-branch]');
+  if (!target) return;
+  await fetch('/api/session/start', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({branch: target.dataset.branch || null, for_pond: true})});
+  refresh();
+});
+cancel.addEventListener('click', async () => {
+  await fetch('/api/session/cancel', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({device})});
+  refresh();
+});
+refresh();
+setInterval(refresh, 1500);
+</script>
+</body>
+</html>

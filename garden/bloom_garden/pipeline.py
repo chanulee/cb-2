@@ -18,6 +18,7 @@ from . import config as cfg
 SAMPLE_RATE = 16000
 MIN_AUDIO_SECONDS = 0.3
 MAX_AUDIO_BYTES = SAMPLE_RATE * 2 * 90        # 90 s of 16-bit mono
+TOO_SHORT = "That was too short. Hold on a little longer."
 MOCK_REPLY = (
     "I am testing Bloom without a model. This sentence is streamed word by word, "
     "so I can check the wordstream on my Pond. What do I want to try next?"
@@ -30,6 +31,16 @@ _REPLACEMENTS = str.maketrans({
     "*": "", "#": "", "`": "", "_": " ",
 })
 _NON_SPEECH = re.compile(r"\[[^\]]*\]|\([^)]*\)")
+
+
+# Bloom wants the first word quickly. Gemma 4 E2B ignores the first two of these when
+# the prompt is long and thinks until the token limit, leaving an empty answer; the
+# budget of zero is the one that holds (measured with tools/session_eval.py).
+NO_THINKING = {
+    "reasoning_effort": "none",
+    "chat_template_kwargs": {"enable_thinking": False},
+    "thinking_budget_tokens": 0,
+}
 
 
 def pcm_to_wav(pcm: bytes, sample_rate: int = SAMPLE_RATE) -> bytes:
@@ -83,9 +94,7 @@ def chat_payload(config: dict, messages: list[dict]) -> dict:
         "temperature": config["llm"]["temperature"],
         "max_tokens": config["llm"]["max_tokens"],
         "stream": True,
-        # Gemma 4 can think before answering; Bloom wants the first word quickly.
-        "reasoning_effort": "none",
-        "chat_template_kwargs": {"enable_thinking": False},
+        **NO_THINKING,
     }
 
 
@@ -108,6 +117,26 @@ def stream_chat(config: dict, messages: list[dict]) -> Iterator[str]:
     request = Request(
         f"{config['llm']['url'].rstrip('/')}/v1/chat/completions",
         data=json.dumps(chat_payload(config, messages)).encode(),
+        headers={"Content-Type": "application/json"}, method="POST",
+    )
+    with urlopen(request, timeout=120) as response:  # noqa: S310 - local URL chosen by owner
+        yield from parse_sse(response)
+
+
+def complete_json(config: dict, system: str, user: str, schema: dict, max_tokens: int) -> Iterator[str]:
+    """Stream a reply that llama-server constrains to the JSON schema."""
+    payload = {
+        "model": "local",
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+        "temperature": config["llm"]["json_temperature"],
+        "max_tokens": max_tokens,
+        "stream": True,
+        "response_format": {"type": "json_schema", "json_schema": {"name": "reply", "strict": True, "schema": schema}},
+        **NO_THINKING,
+    }
+    request = Request(
+        f"{config['llm']['url'].rstrip('/')}/v1/chat/completions",
+        data=json.dumps(payload).encode(),
         headers={"Content-Type": "application/json"}, method="POST",
     )
     with urlopen(request, timeout=120) as response:  # noqa: S310 - local URL chosen by owner
@@ -148,11 +177,22 @@ class Sessions:
             self.data.clear()
 
 
+def hear(config: dict, pcm: bytes | None, text: str, mock: bool) -> tuple[str, str]:
+    """(transcript, error message). Typed text skips speech to text."""
+    transcript = text.strip()
+    if transcript:
+        return transcript, ""
+    if len(pcm or b"") < SAMPLE_RATE * 2 * MIN_AUDIO_SECONDS:
+        return "", TOO_SHORT
+    transcript = "(mock transcript)" if mock else transcribe(config, pcm_to_wav(pcm or b""))
+    return transcript, "" if transcript else "I did not catch any words. Try again."
+
+
 def run_turn(
     config: dict, sessions: Sessions, device: str,
     pcm: bytes | None = None, text: str = "", mock: bool = False,
 ) -> Iterator[dict]:
-    """Yield the protocol events of one turn. Errors become a final error event."""
+    """Yield the protocol events of one free turn. Errors become a final error event."""
     started = time.monotonic()
     timing: dict[str, int] = {}
 
@@ -160,18 +200,14 @@ def run_turn(
         return int((time.monotonic() - started) * 1000)
 
     try:
-        transcript = text.strip()
-        if not transcript:
-            pcm = pcm or b""
-            if len(pcm) < SAMPLE_RATE * 2 * MIN_AUDIO_SECONDS:
-                yield {"type": "error", "message": "That was too short. Hold on a little longer."}
-                return
+        if not text.strip() and len(pcm or b"") >= SAMPLE_RATE * 2 * MIN_AUDIO_SECONDS:
             yield {"type": "stage", "stage": "transcribing"}
-            transcript = "(mock transcript)" if mock else transcribe(config, pcm_to_wav(pcm))
-            timing["stt_ms"] = elapsed()
-        if not transcript:
-            yield {"type": "error", "message": "I did not catch any words. Try again."}
+        transcript, problem = hear(config, pcm, text, mock)
+        if problem:
+            yield {"type": "error", "message": problem}
             return
+        if not text.strip():
+            timing["stt_ms"] = elapsed()
         yield {"type": "transcript", "text": transcript}
         yield {"type": "stage", "stage": "thinking"}
 
@@ -193,6 +229,58 @@ def run_turn(
         sessions.add(device, transcript, reply)
         timing["total_ms"] = elapsed()
         yield {"type": "done", "text": reply, "timing": timing}
+    except Exception as error:  # noqa: BLE001 - every failure must reach the Pond screen
+        reason = getattr(error, "reason", error)
+        yield {"type": "error", "message": f"Garden could not finish: {reason}"[:160]}
+
+
+def run_step(
+    config: dict, journey, device: str,
+    pcm: bytes | None = None, text: str = "", keyword: str = "", mock: bool = False,
+) -> Iterator[dict]:
+    """One step of a session: the person spoke, or (keyword) chose their Focus."""
+    from .journey import mock_complete
+
+    started = time.monotonic()
+    timing: dict[str, int] = {}
+
+    def elapsed() -> int:
+        return int((time.monotonic() - started) * 1000)
+
+    def complete(system: str, user: str, schema: dict, max_tokens: int) -> Iterator[str]:
+        if mock:
+            return mock_complete(system, user, schema, max_tokens)
+        return complete_json(config, system, user, schema, max_tokens)
+
+    try:
+        if keyword:
+            yield {"type": "stage", "stage": "thinking"}
+            events = journey.choose(device, keyword, complete)
+        else:
+            if not text.strip() and len(pcm or b"") >= SAMPLE_RATE * 2 * MIN_AUDIO_SECONDS:
+                yield {"type": "stage", "stage": "transcribing"}
+            transcript, problem = hear(config, pcm, text, mock)
+            if problem:
+                yield {"type": "error", "message": problem}
+                return
+            if not text.strip():
+                timing["stt_ms"] = elapsed()
+            yield {"type": "transcript", "text": transcript}
+            yield {"type": "stage", "stage": "thinking"}
+            events = journey.speak(device, transcript, complete)
+        shown = ""
+        for event in events:
+            if event["type"] == "delta":
+                event["text"] = display_text(event["text"])
+                if not shown:
+                    timing["first_word_ms"] = elapsed()
+                shown += event["text"]
+            elif event["type"] == "keywords":
+                event["items"] = [display_text(item) for item in event["items"]]
+            yield event
+        timing["total_ms"] = elapsed()
+        session = journey.view(device) or {"stage": "done", "kind": "done", "progress": 100}
+        yield {"type": "done", "text": shown.strip(), "session": session, "timing": timing}
     except Exception as error:  # noqa: BLE001 - every failure must reach the Pond screen
         reason = getattr(error, "reason", error)
         yield {"type": "error", "message": f"Garden could not finish: {reason}"[:160]}

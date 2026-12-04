@@ -1,4 +1,6 @@
-# Pond ↔ Garden protocol, version 1
+# Pond ↔ Garden protocol, version 2
+
+Version 2 adds sessions. A Pond that only speaks version 1 still works: it gets free turns.
 
 HTTP/1.1 on port 8765, no TLS, home LAN only. Garden is the server.
 
@@ -16,9 +18,11 @@ Request headers: `X-Bloom-Device: pond-a1b2c3`, `X-Bloom-Version: 0.1.0`.
 
 ```json
 {
-  "name": "bloom-garden", "version": "0.1.0", "protocol": 1,
+  "name": "bloom-garden", "version": "0.2.0", "protocol": 2,
   "ready": true,
   "wpm": 270,
+  "breath_seconds": 8,
+  "session": null,
   "opening": "What is on my mind right now?",
   "firmware": {
     "version": "0.1.0", "sha256": "64 hex characters", "size": 1630208,
@@ -34,6 +38,12 @@ compares it with its own; if they differ, Garden's build can be installed. That
 happens when Garden pushes (below), or at this check-in when `auto_install` is true.
 
 Garden remembers the address each hello came from. That is how it reaches the Pond.
+
+`session` is the session open on this Pond (the object described under Sessions), or
+`null`. A session started on the Garden's tree screen is handed to the first Pond that
+says hello, so a Pond should say hello every second or two while it is idle and docked.
+`breath_seconds` is the shortest time the Pond breathes between the person's words and
+the next prompt, however fast Garden answered.
 
 ## `POST /api/turn`
 
@@ -65,6 +75,53 @@ curl -N -X POST -d '{"text":"I kept putting off a call."}' http://jetson.local:8
 
 `POST /api/text` takes `{"text": "..."}` in place of audio and answers with the same stream.
 
+## Sessions
+
+A session is one pass through the journey in `interaction-v2/README.md`. Garden owns
+the order of the steps; the Pond shows what it is given and sends back speech or a choice.
+
+| Request | Body | Answer |
+| --- | --- | --- |
+| `GET /api/tree` | | `{"branches":[{"id","name","sessions":[{"date","focus","closing","depth"}]}],"sessions":[…open sessions…]}` |
+| `POST /api/session/start` | `{"branch": "<id>" or null}`; from the Garden screen add `"for_pond": true` | `{"device","session"}` |
+| `POST /api/turn`, `POST /api/text` | speech, as for a free turn | event stream, below |
+| `POST /api/session/focus` | `{"keyword":"said yes right away"}` | event stream |
+| `POST /api/session/finish` | `{}` (the long press) | `{"session"}`, now at the closing question |
+| `POST /api/session/cancel` | `{}` or `{"device":"pond-a1b2c3"}` | `{"ok":true}`; nothing is saved |
+
+The session object:
+
+```json
+{"id":"3f9a12cd","stage":"speak","kind":"socratic","prompt":"Why did I want the pause to end?",
+ "progress":41,"keywords":["said yes right away","four weeks"],"focus":"said yes right away",
+ "branch":"b81c02aa","branch_name":"said yes right away"}
+```
+
+`stage` says what the Pond does next: `speak` (show `prompt`, then record), `choose`
+(show `keywords` as buttons, send the chosen one to `/api/session/focus`), `done`.
+`kind` is the step: `opening`, `socratic`, `counter`, `compare`, `closing`, `done`.
+`progress` is the bar, 0 to 100.
+
+While a session is open, the turn stream carries two more line types, and `done`
+carries the session:
+
+| Line | Meaning |
+| --- | --- |
+| `{"type":"keywords","items":["said yes right away","four weeks"]}` | phrases from the person's own speech to choose from |
+| `{"type":"progress","depth":41}` | new value of the bar |
+| `{"type":"delta","text":"Why did I want the pause to end?"}` | the next prompt, whole |
+| `{"type":"done","text":"…","session":{…},"timing":{…}}` | the step is complete; `session.stage` says what comes next |
+
+After the closing sentence, `delta` is the person's own sentence (shown back once) and
+`session.stage` is `done`. The branch has then grown; `GET /api/tree` shows it.
+
+```bash
+G=http://jetson.local:8765; H='X-Bloom-Device: pond-test'
+curl -X POST -H "$H" -d '{"branch":null}' $G/api/session/start
+curl -N -X POST -H "$H" -d '{"text":"I said yes right away. It needs four weeks."}' $G/api/text
+curl -N -X POST -H "$H" -d '{"keyword":"said yes right away"}' $G/api/session/focus
+```
+
 ## Firmware
 
 - `GET /firmware/pond.bin` returns the application image (`build/bloom-pond.bin`).
@@ -84,5 +141,6 @@ Garden sends the push to every Pond that said hello in the last two minutes.
 
 ## Dashboard
 
-`GET /` and `GET /api/status` serve the dashboard. `POST /api/control/{quit,
-restart-models,forget,fetch-firmware,push-firmware}` are accepted from the Jetson itself only.
+`GET /` and `GET /api/status` serve the dashboard. `GET /tree.html` is the tree screen
+and `GET /pond.html` a Pond that runs in the browser. `POST /api/control/{quit,
+restart-models,forget,fetch-firmware,push-firmware,delete-branch}` are accepted from the Jetson itself only.

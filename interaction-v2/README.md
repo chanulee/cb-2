@@ -1,6 +1,9 @@
 # Interaction v2: BLOOM user journey
 
-Status: proposal. No code has been changed.
+Status: the Garden side is implemented (`garden/bloom_garden/journey.py`, `store.py`,
+`static/tree.html`) and can be tried end to end with the Pond in the browser
+(`static/pond.html`). The Pond firmware does not speak it yet. The choices made while
+implementing are listed at the end, under "Decisions taken in the implementation".
 
 - Paper: Singh, Taneja, Guan, Ghosh. *Protecting Human Cognition in the Age of AI*. Tools for Thought at CHI '25. arXiv:2502.12447v3.
 - Product concept: <https://mapprojectoffice.com/work/cognitive-bloom/>
@@ -64,3 +67,65 @@ touchscreen, Pond round screen) will make development much smoother.
    the **verbatim one-sentence closings (step 9) and keywords from each session
    accumulate as the actual text that forms the branches and leaves**. The
    second makes a much more narrative interface.
+
+## Decisions taken in the implementation
+
+Each of these was open in the text above. They are choices, written down so they can
+be changed in one place (`garden/bloom_garden/journey.py` unless noted).
+
+**What a branch is.** A branch is one concern the person keeps coming back to. It is
+not a date, not a fixed category (work, life) and not a skill (critical thinking,
+self-understanding).
+
+- Its name is the Focus the person picked in the branch's first session: a phrase
+  from their own speech. Nobody types a name and the model does not invent one.
+- Time runs along the branch. Each finished session adds one twig, in order, with its
+  date. The tree therefore shows both: topics side by side, time within each.
+- Fixed categories were rejected because step 2 ("That [topic] I talked about
+  yesterday") and step 8 (last closing sentence, verbatim) only make sense when a
+  branch is one specific thread. "Work" is too wide to continue from.
+- Grouping by skill was rejected because the model would have to label the person's
+  thinking, which the design forbids everywhere else.
+- Branches are listed most recently used first. A branch exists only once a session
+  on it has been finished; an abandoned session leaves nothing.
+
+**Tree text (item 3).** The second option: each twig is the closing sentence exactly
+as transcribed. The twig's stem is longer the deeper the session went
+(2 + depth / 8 characters). No number is shown.
+
+**Schema (item 1).** `{"depth_score": 0-100, "question": "..."}`, enforced by
+llama-server's JSON-schema grammar. `depth_score` comes first so Garden knows the
+score before the question is written.
+
+**Step order.**
+1. Opening. New branch: "How was my day today?". Existing branch: "That {name} I
+   talked about {earlier today | yesterday | last time}, how is it {now | today}?".
+   Fixed text; the model is not involved.
+2. Raw speech, then three or four phrases copied from it. A phrase the model did not
+   copy word for word is dropped. The person picks one, once per session.
+3. Socratic turns: at least 2, at most 4. The loop ends after 2 when depth has
+   reached 60, and after 4 regardless. Each turn has an aim (make it concrete, go
+   under it, test it, follow it).
+4. The opposite question, once, fixed text.
+5. The last closing sentence, only on an existing branch, after the opposite question.
+6. The closing question. Garden moves there by itself when steps 4 and 5 are done;
+   `POST /api/session/finish` (the long press) moves there earlier.
+
+**Depth and the bar.** Session depth is the highest score so far; it never goes down.
+The bar shows depth, but stops at 80 until the fixed steps are done, and is 100 at
+the closing question. A session that stays shallow still ends (after 4 turns); its
+twig is short.
+
+**Breathing.** The Pond breathes for at least 8 seconds (`breath_seconds`) after the
+person speaks, and longer if Garden needs longer. There is no breathing after the
+keyword choice.
+
+**Without the hardware that is not specified yet.** Touchscreen: the tree is a web
+page, shown full screen in a browser on the Jetson. Dock and pick-up: a session
+starts when a branch is touched and the Pond says hello; the tree grows when the
+closing sentence is stored, not when the Pond is put down. Bezel: the Pond's screen
+button or BOOT button ends a turn. Silence detection is not implemented.
+
+**Stored on the Jetson.** `~/.local/share/bloom/tree.json` holds every finished
+session with its full transcript. `POST /api/control/delete-branch` removes a branch.
+There is no way yet to correct a closing sentence that was transcribed wrongly.

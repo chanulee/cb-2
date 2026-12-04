@@ -20,14 +20,18 @@ DEFAULTS: dict = {
     # Words per minute of the Pond wordstream, and the line it shows before the first turn.
     "wpm": 270,
     "opening": "What is on my mind right now?",
+    # Shortest time the Pond breathes between the person's words and the next prompt.
+    "breath_seconds": 8,
     "history_turns": 6,
     "session_idle_minutes": 20,
     "llm": {
         "url": "http://127.0.0.1:8080",
         "server_bin": "",
         "model": "",
-        "ctx_size": 2048,
+        "ctx_size": 4096,
         "temperature": 0.7,
+        # Session questions, keywords and depth scores (schema-constrained replies).
+        "json_temperature": 0.4,
         "max_tokens": 160,
         "extra_args": [],
     },
@@ -46,7 +50,8 @@ DEFAULTS: dict = {
     "upload_token": "",
 }
 
-PREFERRED_LLM_MODELS = ("gemma-4-E2B-it-Q4_K_M.gguf",)
+# Order of preference when several are installed. Why: garden/tools/session_eval.py results in garden/README.md.
+PREFERRED_LLM_MODELS = ("Qwen3.5-4B-Q4_K_M.gguf", "gemma-4-E2B-it-Q4_K_M.gguf")
 PREFERRED_STT_MODELS = ("ggml-base.en.bin", "ggml-small.en.bin", "ggml-base.bin", "ggml-small.bin")
 
 

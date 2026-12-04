@@ -26,7 +26,7 @@ curl -fsSL https://raw.githubusercontent.com/chanulee/cb-2/main/install.sh | bas
 ```
 
 It asks for your password once, then works through seven steps: system packages, CUDA
-and swap, llama.cpp with the Gemma 4 E2B model (3.1 GB), whisper.cpp with its
+and swap, llama.cpp with the Qwen3.5-4B model (2.7 GB), whisper.cpp with its
 `base.en` model, the desktop icon, the Pond firmware, and starting Garden. A first run
 takes 30 to 60 minutes, almost all of it compiling and downloading. Steps that are
 already done are skipped, so it is safe to run again.
@@ -45,6 +45,26 @@ the models and opens the dashboard; closing the browser does not stop it. Right-
 the icon and choose "Stop Bloom Garden", or press "Quit Garden" in the dashboard, to
 free the memory. `./garden/install.sh --autostart` makes it start at every login.
 
+## How a session works
+
+Open `http://<jetson>.local:8765/tree.html` on the Garden's screen and touch a branch,
+or **+ new branch**. The session then runs on the Pond:
+
+1. The Pond shows a first question. You speak.
+2. The Pond breathes for 8 seconds while Garden transcribes. It then offers three or
+   four phrases from what you said. You touch one: the Focus.
+3. Garden asks one question at a time about that Focus, in your own voice ("Why did I
+   want the pause to end?"). The ring around the screen fills as your answers get more
+   specific. After two to four turns comes the fixed question "What if the exact
+   opposite of what I just said were true?", and on a branch you have visited before,
+   your last closing sentence, word for word.
+4. You close with one sentence of your own. It is stored as spoken and becomes a new
+   twig on the branch.
+
+The rules behind each step are in [`interaction-v2/README.md`](interaction-v2/README.md).
+**The Pond firmware does not run sessions yet.** Until it does, use the Pond in the
+browser: `http://<jetson>.local:8765/pond.html`. The firmware still does free turns:
+
 ## How a turn works
 
 ```text
@@ -52,7 +72,7 @@ Pond                                   Garden (Jetson)
 ────                                   ───────────────
 press Speak, talk, press Done
 16 kHz mono PCM  ── POST /api/turn ──▶ whisper.cpp  (speech to text, GPU)
-                                       llama.cpp    (Gemma 4 E2B, streamed, GPU)
+                                       llama.cpp    (language model, streamed, GPU)
 wordstream  ◀── one JSON line per ──── {"type":"delta","text":" What"} ...
                 piece of the answer
 ```
@@ -76,16 +96,17 @@ wordstream  ◀── one JSON line per ──── {"type":"delta","text":" Wh
 
 | Choice | Default | Change it in |
 | --- | --- | --- |
-| Language model | Gemma 4 E2B Q4_K_M via `llama-server`, 2048 token context | `llm` in `~/.config/bloom/garden.json` |
+| Language model | Qwen3.5-4B Q4_K_M via `llama-server`, 4096 token context | `llm` in `~/.config/bloom/garden.json`; `BLOOM_LLM=gemma` at install |
+| Breathing pause | at least 8 seconds | `breath_seconds` in `garden.json` |
 | Speech to text | `ggml-base.en` via `whisper-server` | `stt` and `language` in `garden.json` |
 | What the model is told | First-person inner voice, one question, at most 45 words | `~/.config/bloom/system_prompt.txt` |
 | Reading speed | 270 words per minute | `wpm` in `garden.json` |
 | Memory of the conversation | Last 6 exchanges, forgotten after 20 quiet minutes | `history_turns`, `session_idle_minutes` |
 | Firmware updates | When you press "Update Ponds now" | `firmware.auto_install: true` makes Ponds install by themselves |
 
-The model choice follows the measurements in [`archive/garden/g4q4-setup`](archive/garden/g4q4-setup):
-E2B Q4_K_M runs fully on the Orin Nano Super's GPU and leaves room for speech
-recognition in 8 GB.
+The model choice follows the comparison in [`garden/README.md`](garden/README.md#choosing-the-language-model):
+Qwen3.5-4B wrote the most specific questions and told a deep session from a shallow
+one. Its speed on the Jetson has not been measured yet; Gemma 4 E2B is the faster fallback.
 
 ## Known limits of this first version
 
@@ -93,6 +114,10 @@ recognition in 8 GB.
   and the default speech model is English. Garden reduces the model's text to ASCII
   before sending it.
 - **No sound output.** The answer is read, not spoken.
+- **Sessions run on Garden and in the browser Pond only.** The Pond firmware has no
+  keyword screen, breathing or bar yet.
+- **Reflections are stored on the Jetson** in `~/.local/share/bloom/tree.json`, as
+  plain text, with the full transcript of every finished session.
 - **The firmware has been compiled in CI but not yet run on a device.** Check the
   first-run list in [`pond/README.md`](pond/README.md) on real hardware.
 - **Trust is the home network.** Anyone on the Wi-Fi can talk to Garden. Uploading
