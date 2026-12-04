@@ -16,6 +16,15 @@ Nothing leaves your home network.
 
 ## Install
 
+**First time: follow the [setup manual (SETUP.ko.md, Korean)](SETUP.ko.md).** One line on the Jetson, one on a Mac.
+
+| Where | Paste |
+| --- | --- |
+| Jetson terminal (once) | `sudo apt update && sudo apt install -y openssh-server && hostname -I && whoami` |
+| Mac terminal | `curl -fsSL https://raw.githubusercontent.com/chanulee/cb-2/main/mac/install.sh \| bash` |
+
+What follows installs from the Jetson itself, without a Mac.
+
 You need both devices, a USB-C data cable, and a Wi-Fi network with a 2.4 GHz band.
 The Jetson runs its normal Ubuntu desktop (JetPack) and is online.
 

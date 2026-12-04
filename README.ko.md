@@ -16,6 +16,15 @@ Bloom 2는 [Cognitive Bloom](https://mapprojectoffice.com/work/cognitive-bloom/)
 
 ## 설치
 
+**처음이라면 [설치 매뉴얼 (SETUP.ko.md)](SETUP.ko.md)을 따라 하세요.** Jetson에서 한 줄, 맥에서 한 줄입니다.
+
+| 어디서 | 붙여 넣을 것 |
+| --- | --- |
+| Jetson 터미널 (한 번) | `sudo apt update && sudo apt install -y openssh-server && hostname -I && whoami` |
+| 맥 터미널 | `curl -fsSL https://raw.githubusercontent.com/chanulee/cb-2/main/mac/install.sh \| bash` |
+
+아래는 맥 없이 Jetson에서 직접 설치하는 방법입니다.
+
 두 기기, 데이터 전송이 되는 USB-C 케이블, 2.4 GHz 대역이 있는 Wi-Fi가 필요합니다.
 Jetson은 기본 Ubuntu 데스크톱(JetPack)이 설치되어 있고 인터넷에 연결되어 있어야
 합니다.
@@ -49,7 +58,7 @@ Jetson을 재부팅한 뒤에는 바탕화면의 **Bloom Garden**을 더블클�
 
 ## 맥에서 관리하기
 
-같은 Wi-Fi에 있는 맥에서 `mac/bloom`으로 Jetson과 Pond를 설치, 배포, 시작, 점검합니다.
+같은 Wi-Fi에 있는 맥에서 `bloom` 명령으로 Jetson과 Pond를 설치, 배포, 시작, 점검합니다.
 SSH를 씁니다. 처음 설치는 [`SETUP.ko.md`](SETUP.ko.md), 명령 전체는 [`mac/README.md`](mac/README.md)(영어)를
 보세요. 개발 중에는 로컬 모델 대신 Gemini API를 쓸 수 있고, 그때는 말한 내용이 글자로 집
 네트워크 밖으로 나갑니다.
