@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bloom Garden: wordstream lab</title>
+<style>
+  :root { color-scheme: dark; --bg: #0f1412; --panel: #141a17; --line: #26302b; --ink: #e8efe9; --dim: #7d8a82; --pivot: #9be7c4; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 13px/1.4 ui-monospace, "SF Mono", Menlo, monospace;
+         display: grid; grid-template-columns: minmax(0, 1fr) 340px; }
+  #stage { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 24px; min-width: 0; }
+  #pond { position: relative; width: min(100%, 466px, 70vh); aspect-ratio: 1; border-radius: 50%; background: #000; overflow: hidden; flex: none; }
+  #word { position: absolute; left: 50%; top: 50%; white-space: nowrap; font-size: clamp(28px, 6vw, 54px);
+          font-family: ui-sans-serif, -apple-system, "Helvetica Neue", sans-serif; font-weight: 500; letter-spacing: 0.01em; }
+  #word span { display: inline-block; }
+  #word .p { color: var(--pivot); }
+  #tick { position: absolute; left: 50%; top: 50%; width: 1px; height: 22%; background: #1d2a24; transform: translate(-50%, -50%); }
+  #text { width: min(100%, 560px); min-height: 70px; font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+  #read { color: var(--dim); text-align: center; min-height: 1.4em; }
+  #gui { background: var(--panel); border-left: 1px solid var(--line); overflow-y: auto; height: 100vh; padding: 14px; display: grid; gap: 12px; align-content: start; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  button { font: inherit; color: var(--ink); background: #1b231f; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+  button[aria-pressed="true"] { background: var(--pivot); color: #06120c; border-color: var(--pivot); }
+  fieldset { border: 1px solid var(--line); border-radius: 10px; margin: 0; padding: 8px 10px 10px; display: grid; gap: 6px; }
+  fieldset.off .ctl { opacity: 0.35; }
+  legend { padding: 0 6px; display: flex; gap: 6px; align-items: center; color: var(--ink); }
+  .ctl { display: grid; grid-template-columns: 104px 1fr 44px; gap: 8px; align-items: center; color: var(--dim); }
+  .ctl output { text-align: right; color: var(--ink); }
+  .ctl input[type=range] { width: 100%; }
+  .ctl.check { grid-template-columns: 104px 1fr; justify-items: start; }
+  .hint { color: var(--dim); }
+  #out { width: 100%; min-height: 80px; font: inherit; font-size: 11px; color: var(--dim); background: #0f1412; border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+  a { color: var(--dim); }
+  @media (max-width: 820px) { body { grid-template-columns: 1fr; } #gui { height: auto; border-left: 0; border-top: 1px solid var(--line); } }
+</style>
+</head>
+<body>
+
+<svg id="defs" width="0" height="0" style="position:absolute" aria-hidden="true"><defs></defs></svg>
+
+<main id="stage">
+  <div id="pond"><div id="tick"></div><div id="word"></div></div>
+  <div id="read"></div>
+  <textarea id="text">What made me want that pause to end? When I said "I should already know this", whose voice was that, and what would change if I let the question stay open a little longer?</textarea>
+  <div class="row"><a href="/pond.html">Pond in the browser</a><a href="/tree.html">Tree</a></div>
+</main>
+
+<aside id="gui">
+  <div class="row" id="presets"></div>
+  <div class="row"><button id="play">Play</button><label class="row hint"><input id="loop" type="checkbox" checked> loop</label><button id="reset">Reset</button></div>
+  <div id="groups"></div>
+  <div class="row"><button id="copy">Copy settings</button><span class="hint" id="copied"></span></div>
+  <textarea id="out" readonly></textarea>
+</aside>
+
+<script>
+const $ = id => document.getElementById(id);
+
+/* Every number on the page. [label, min, max, step, default]; [label, true/false] is a checkbox.
+   Three layers (fade, focus, water) can be on together; a preset is just a set of values. */
+const SCHEMA = {
+  timing: { title: 'Timing', note: 'How long each word stays.', fields: {
+    wpm:       ['words / min', 150, 450, 10, 270],
+    adaptive:  ['adaptive', true],
+    lenK:      ['length', 0, 1, 0.05, 0.5],
+    commonK:   ['common words', 0, 0.5, 0.05, 0.2],
+    sentence:  ['. ? !', 1, 3.5, 0.1, 2.2],
+    clause:    [', ; :', 1, 2.5, 0.1, 1.5],
+    startK:    ['sentence start', 0, 0.6, 0.05, 0.15],
+    normalize: ['keep wpm', true],
+    tin:       ['arrive ms', 0, 400, 5, 150],
+    tout:      ['leave ms', 0, 400, 5, 110],
+    gap:       ['blank ms', 0, 150, 5, 0],
+  }},
+  fade: { title: 'Fade', toggle: true, note: 'The whole word comes out of a blur and goes back into one.', fields: {
+    opacity: ['opacity', 0, 1, 0.05, 1],
+    blur:    ['blur px', 0, 30, 0.5, 9],
+  }},
+  focus: { title: 'Focus', toggle: true, note: 'Sharpness spreads outward from the pivot letter.', fields: {
+    blurStep:  ['blur / letter', 0, 10, 0.1, 3.5],
+    lag:       ['outer lag', 0, 3, 0.05, 1.2],
+    dim:       ['outer dim', 0, 1, 0.05, 0.85],
+    holdPivot: ['pivot first', true],
+  }},
+  water: { title: 'Water', toggle: true, note: 'Ripple. "centre calm" keeps the middle still while the ends move.', fields: {
+    amount: ['ripple', 0, 140, 1, 50],
+    rest:   ['ripple at rest', 0, 30, 0.5, 0],
+    calm:   ['centre calm', 0, 1, 0.05, 0.85],
+    reach:  ['calm reach', 1, 10, 0.5, 4],
+    freqX:  ['grain x', 0.002, 0.08, 0.002, 0.012],
+    freqY:  ['grain y', 0.005, 0.15, 0.005, 0.05],
+    flow:   ['flow', 0, 8, 0.1, 1.5],
+    rise:   ['rise px', 0, 30, 1, 6],
+  }},
+};
+const PRESETS = {
+  plain:         { fade: { on: false }, focus: { on: false }, water: { on: false } },
+  soft:          { fade: { on: true, opacity: 1, blur: 9 }, focus: { on: false }, water: { on: false } },
+  focus:         { fade: { on: false }, focus: { on: true }, water: { on: false } },
+  water:         { fade: { on: true, opacity: 0.8, blur: 2 }, focus: { on: false }, water: { on: true } },
+  'water+focus': { fade: { on: false }, focus: { on: true, blurStep: 2, dim: 0.7 }, water: { on: true, rest: 3, calm: 1 } },
+};
+
+const defaults = () => {
+  const s = {};
+  for (const [g, def] of Object.entries(SCHEMA)) {
+    s[g] = def.toggle ? { on: false } : {};
+    for (const [k, f] of Object.entries(def.fields)) s[g][k] = f[f.length - 1];
+  }
+  return s;
+};
+let S = defaults(), preset = 'water+focus', plan = null;
+
+function applyPreset(name, redraw = true) {
+  preset = name;
+  const base = defaults();
+  for (const g of ['fade', 'focus', 'water']) S[g] = { ...base[g], ...PRESETS[name][g] };   // timing is left alone
+  if (redraw) { sync(); play(); }
+}
+applyPreset(preset, false);
+try {
+  const saved = JSON.parse(localStorage.getItem('wordstream-lab') || 'null');
+  if (saved && saved.S) { for (const g in S) Object.assign(S[g], saved.S[g]); preset = saved.preset || ''; }
+} catch (e) {}
+
+/* ---------- the panel ---------- */
+const inputs = {};
+function buildGui() {
+  for (const name of Object.keys(PRESETS)) {
+    const b = document.createElement('button');
+    b.textContent = name; b.dataset.p = name; b.onclick = () => applyPreset(name);
+    $('presets').append(b);
+  }
+  for (const [g, def] of Object.entries(SCHEMA)) {
+    const fs = document.createElement('fieldset'), lg = document.createElement('legend');
+    fs.id = 'g-' + g;
+    if (def.toggle) {
+      const c = document.createElement('input'); c.type = 'checkbox';
+      c.onchange = () => { S[g].on = c.checked; preset = ''; sync(); };
+      inputs[g + '.on'] = c; lg.append(c);
+    }
+    lg.append(def.title); fs.append(lg);
+    const note = document.createElement('div'); note.className = 'hint'; note.textContent = def.note; fs.append(note);
+    for (const [k, f] of Object.entries(def.fields)) {
+      const row = document.createElement('label'), name = document.createElement('span'), inp = document.createElement('input');
+      name.textContent = f[0]; row.append(name);
+      if (typeof f[1] === 'boolean') {
+        row.className = 'ctl check'; inp.type = 'checkbox';
+        inp.onchange = () => { S[g][k] = inp.checked; changed(); };
+        row.append(inp);
+      } else {
+        row.className = 'ctl'; inp.type = 'range'; [inp.min, inp.max, inp.step] = [f[1], f[2], f[3]];
+        const out = document.createElement('output');
+        inp.oninput = () => { S[g][k] = +inp.value; out.textContent = inp.value; changed(); };
+        inp._out = out; row.append(inp, out);
+      }
+      inputs[g + '.' + k] = inp; fs.append(row);
+    }
+    $('groups').append(fs);
+  }
+}
+function sync() {   // state → controls
+  for (const [key, inp] of Object.entries(inputs)) {
+    const [g, k] = key.split('.'), v = S[g][k];
+    if (inp.type === 'checkbox') inp.checked = !!v; else { inp.value = v; inp._out.textContent = v; }
+  }
+  for (const g of ['fade', 'focus', 'water']) $('g-' + g).classList.toggle('off', !S[g].on);
+  document.querySelectorAll('#presets button').forEach(b => b.setAttribute('aria-pressed', b.dataset.p === preset));
+  changed();
+}
+function changed() {
+  plan = null;                                   // a timing slider may have moved
+  $('out').value = JSON.stringify(S);
+  try { localStorage.setItem('wordstream-lab', JSON.stringify({ S, preset })); } catch (e) {}
+  readout();
+}
+$('reset').onclick = () => { S = defaults(); applyPreset(PRESETS[preset] ? preset : 'water+focus'); };
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText($('out').value); $('copied').textContent = 'copied'; }
+  catch (e) { $('out').select(); $('copied').textContent = 'select + copy'; }
+  setTimeout(() => $('copied').textContent = '', 1500);
+};
+$('play').onclick = () => play();
+$('text').oninput = () => { plan = null; readout(); };
+
+/* ---------- timing: how long each word stays ---------- */
+// Words read without effort. They are short already; this takes a little more off.
+const COMMON = new Set('a an the of to in on at by for from with and or but if so as is am are was were be been it its i me my we our you your he she they them this that these those not no do did does have has had what when who how'.split(' '));
+const bare = w => w.toLowerCase().replace(/[^a-z0-9']/g, '');
+const pivotOf = w => Math.min(Math.floor((w.length + 2) / 4), w.length - 1);
+const ENDS = /[.!?]["')\]]*$/, BREAKS = /[,;:]["')\]]*$/;
+
+function schedule() {
+  if (plan) return plan;
+  const T = S.timing, words = $('text').value.trim().split(/\s+/).filter(Boolean), base = 60000 / T.wpm;
+  let start = true;
+  const read = words.map(w => {             // reading weight: the word itself
+    const core = bare(w), len = core.length || 1;
+    let f = 1;
+    if (T.adaptive) {
+      f *= 1 + T.lenK * Math.max(-0.6, Math.min(1.4, (len - 5) / 5));   // 5 letters is the neutral length
+      if (COMMON.has(core)) f *= 1 - T.commonK;
+      if (/\d/.test(w)) f *= 1.3;                                       // numbers are read digit by digit
+      if (start) f *= 1 + T.startK;                                     // the eye needs a moment to pick the stream up again
+    }
+    start = ENDS.test(w);
+    return f;
+  });
+  const pause = words.map(w => ENDS.test(w) ? T.sentence : BREAKS.test(w) ? T.clause : 1);
+  // "keep wpm": the word weights are rescaled to average 1, so adapting changes the rhythm
+  // and not the overall pace. Pauses at punctuation come on top, as on the Pond today.
+  const mean = read.reduce((a, b) => a + b, 0) / (read.length || 1);
+  const k = T.adaptive && T.normalize ? 1 / mean : 1;
+  plan = words.map((w, i) => ({ word: w, ms: base * read[i] * k * pause[i] }));
+  return plan;
+}
+function readout() {
+  const p = schedule(), total = p.reduce((a, x) => a + x.ms + S.timing.gap, 0);
+  if (!p.length) { $('read').textContent = ''; return; }
+  const ms = p.map(x => x.ms);
+  $('read').textContent = `${p.length} words · ${(total / 1000).toFixed(1)} s · ${Math.round(p.length / total * 60000)} wpm overall · a word stays ${Math.round(Math.min(...ms))}–${Math.round(Math.max(...ms))} ms`;
+}
+
+/* ---------- drawing ---------- */
+// One SVG filter per distance from the pivot letter: letters the same distance away share it.
+const LEVELS = 14, F = [];
+(function buildFilters() {
+  const NS = 'http://www.w3.org/2000/svg', defs = $('defs').firstChild;
+  const make = (tag, attrs) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); return n; };
+  for (let d = 0; d < LEVELS; d++) {
+    const f = make('filter', { id: 'L' + d, x: '-150%', y: '-80%', width: '400%', height: '260%' });
+    const noise = make('feTurbulence', { type: 'fractalNoise', numOctaves: 2, seed: 3 + d, result: 'n' });
+    const disp = make('feDisplacementMap', { in: 'SourceGraphic', in2: 'n', xChannelSelector: 'R', yChannelSelector: 'G', result: 'd', scale: 0 });
+    const blur = make('feGaussianBlur', { in: 'd', stdDeviation: 0 });
+    f.append(noise, disp, blur); defs.append(f);
+    F.push({ noise, disp, blur });
+  }
+})();
+
+const clamp = (x, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x));
+const ease = t => 1 - Math.pow(1 - clamp(t), 3);
+
+function setWord(word) {
+  const el = $('word'), p = pivotOf(word);
+  el.textContent = '';
+  [...word].forEach((ch, i) => {
+    const s = document.createElement('span');
+    s.textContent = ch; if (i === p) s.className = 'p';
+    el.append(s);
+  });
+  const pv = el.children[p];
+  el._dx = -(pv.offsetLeft + pv.offsetWidth / 2);   // pivot letter's centre onto the pond's centre
+  el._p = p;
+  return el;
+}
+
+/* `a` is how far the word is from settled: 1 → 0 while it arrives, 0 while it is read,
+   0 → 1 while it leaves. Each layer turns `a` and a letter's distance from the pivot into
+   blur, opacity and ripple; the layers add up. */
+function frame(el, a, leaving, now) {
+  const { fade, focus, water } = S, p = el._p, kids = el.children;
+  const level = [];                                          // per distance: [blur, ripple]
+  for (let i = 0; i < kids.length; i++) {
+    const d = Math.abs(i - p), L = Math.min(d, LEVELS - 1);
+    const al = focus.on ? clamp(a * (1 + d * focus.lag)) : a;   // outer letters settle last and leave first
+    let blur = 0, op = 1, ripple = 0;
+    if (fade.on)  { blur += fade.blur * a; op *= 1 - fade.opacity * a; }
+    if (focus.on) { blur += focus.blurStep * d * al; if (d) op *= 1 - focus.dim * al; }
+    if (focus.on && focus.holdPivot && !d && !leaving) op = 1;  // the fixation point is there from the first frame
+    if (water.on) {
+      const edge = (1 - water.calm) + water.calm * clamp(d / water.reach);   // 0 at a calm centre, 1 at the ends
+      ripple = (water.amount * al + water.rest) * edge;
+    }
+    if (!level[L]) level[L] = [blur, ripple];
+    kids[i].style.opacity = op.toFixed(3);
+    kids[i].style.filter = blur > 0.02 || ripple > 0.02 ? `url(#L${L})` : '';
+  }
+  level.forEach((v, L) => {
+    F[L].blur.setAttribute('stdDeviation', v[0].toFixed(2));
+    F[L].disp.setAttribute('scale', v[1].toFixed(1));
+    if (water.on) {
+      const sway = 1 + 0.3 * Math.sin(now / 1000 * water.flow + L);       // the ripple keeps moving
+      F[L].noise.setAttribute('baseFrequency', `${water.freqX} ${(water.freqY * sway).toFixed(4)}`);
+    }
+  });
+  const rise = water.on ? (leaving ? 1 : -1) * water.rise * a : 0;        // surfaces from above the line, sinks below it
+  el.style.transform = `translate(${el._dx}px, calc(-50% + ${rise.toFixed(1)}px))`;
+}
+
+/* Frames come from a timer, not requestAnimationFrame: a page that is not in front gets no
+   animation frames, and the word would stay stuck at its first, most blurred frame. */
+let wordTimer = null, frameTimer = null;
+function play() {
+  clearTimeout(wordTimer); clearTimeout(frameTimer);
+  let i = 0;
+  (function next() {
+    const p = schedule();
+    if (i >= p.length) {
+      $('word').textContent = '';
+      if ($('loop').checked && p.length) { i = 0; wordTimer = setTimeout(next, 900); }
+      return;
+    }
+    const { word, ms } = p[i++], el = setWord(word), T = S.timing;
+    const moving = S.fade.on || S.focus.on || S.water.on;
+    // Arriving and leaving are capped at a share of the word's time, so a long stay is spent reading.
+    const tin = moving ? Math.min(ms * 0.45, T.tin) : 0, tout = moving ? Math.min(ms * 0.35, T.tout) : 0;
+    const t0 = performance.now();
+    clearTimeout(frameTimer);
+    (function tick() {
+      const now = performance.now(), t = now - t0;
+      if (t >= ms) { el.textContent = ''; return; }                      // the blank between words
+      if (t < tin) frame(el, 1 - ease(t / tin), false, now);
+      else if (t > ms - tout) frame(el, ease((t - (ms - tout)) / tout), true, now);
+      else frame(el, 0, false, now);
+      frameTimer = setTimeout(tick, 16);
+    })();
+    wordTimer = setTimeout(next, ms + T.gap);
+  })();
+}
+
+buildGui(); sync();
+document.fonts.ready.then(play);
+</script>
+</body>
+</html>
