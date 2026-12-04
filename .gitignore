@@ -24,3 +24,4 @@ archive/v1/**/*.wav
 # Python caches (all generations)
 __pycache__/
 *.py[cod]
+.claude/launch.json
