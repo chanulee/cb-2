@@ -173,7 +173,7 @@ class ServerTests(unittest.TestCase):
         status, data = request(self.base, "GET", "/api/hello",
                                headers={"X-Bloom-Device": "pond-a1b2c3", "X-Bloom-Version": "0.1.0"})
         hello = json.loads(data)
-        self.assertEqual((status, hello["protocol"], hello["ready"], hello["wpm"]), (200, 1, True, 270))
+        self.assertEqual((status, hello["protocol"], hello["ready"], hello["wpm"]), (200, 2, True, 270))
         self.assertEqual(self.garden.ponds["pond-a1b2c3"]["version"], "0.1.0")
 
     def test_audio_turn_streams_ndjson(self):

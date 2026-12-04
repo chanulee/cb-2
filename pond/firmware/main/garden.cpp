@@ -65,6 +65,46 @@ std::string text(const cJSON *object, const char *key)
 
 }  // namespace
 
+Session parse_session(const cJSON *object)
+{
+    Session session;
+    if (!cJSON_IsObject(object)) return session;
+    session.id = text(object, "id");
+    session.stage = text(object, "stage");
+    session.kind = text(object, "kind");
+    session.prompt = text(object, "prompt");
+    const cJSON *progress = cJSON_GetObjectItemCaseSensitive(object, "progress");
+    if (cJSON_IsNumber(progress)) session.progress = progress->valueint;
+    const cJSON *keyword = nullptr;
+    cJSON_ArrayForEach(keyword, cJSON_GetObjectItemCaseSensitive(object, "keywords")) {
+        if (cJSON_IsString(keyword) && session.keywords.size() < 4) session.keywords.emplace_back(keyword->valuestring);
+    }
+    return session;
+}
+
+std::string post(const std::string &path, const std::string &json)
+{
+    const std::string base = base_url();
+    if (base.empty()) return {};
+    std::string body;
+    const std::string url = base + path;
+    esp_http_client_config_t config = {};
+    config.url = url.c_str();
+    config.method = HTTP_METHOD_POST;
+    config.timeout_ms = 5000;
+    config.event_handler = collect;
+    config.user_data = &body;
+    auto *client = esp_http_client_init(&config);
+    if (client == nullptr) return {};
+    esp_http_client_set_header(client, "Content-Type", "application/json");
+    esp_http_client_set_header(client, "X-Bloom-Device", network::device_id().c_str());
+    esp_http_client_set_post_field(client, json.c_str(), static_cast<int>(json.size()));
+    const bool answered = esp_http_client_perform(client) == ESP_OK &&
+                          esp_http_client_get_status_code(client) == 200;
+    esp_http_client_cleanup(client);
+    return answered ? body : std::string();
+}
+
 bool manual()
 {
     return !settings::get("garden").empty();
@@ -114,6 +154,9 @@ Hello hello()
     const cJSON *wpm = cJSON_GetObjectItemCaseSensitive(json, "wpm");
     if (cJSON_IsNumber(wpm)) result.wpm = wpm->valueint;
     result.opening = text(json, "opening");
+    const cJSON *breath = cJSON_GetObjectItemCaseSensitive(json, "breath_seconds");
+    if (cJSON_IsNumber(breath)) result.breath_ms = static_cast<int>(breath->valuedouble * 1000.0);
+    result.session = parse_session(cJSON_GetObjectItemCaseSensitive(json, "session"));
     const cJSON *firmware = cJSON_GetObjectItemCaseSensitive(json, "firmware");
     if (cJSON_IsObject(firmware)) {
         result.has_firmware = true;

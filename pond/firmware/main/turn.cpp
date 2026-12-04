@@ -18,22 +18,44 @@ constexpr char TAG[] = "turn";
 constexpr size_t frame_samples = MIC_SAMPLE_RATE / 50;     // 20 ms
 }  // namespace
 
-bool Turn::start(const std::string &garden_url, Listener listener)
+bool Turn::launch(Listener listener)
 {
-    if (garden_url.empty() || active_.exchange(true)) return false;
-    url_ = garden_url + "/api/turn";
     listener_ = listener;
     line_.clear();
     error_.clear();
     done_ = false;
+    in_session_ = false;
+    session_ = garden::Session();
     level_.store(0.0F);
-    recording_.store(true);
     if (xTaskCreate(task, "bloom_turn", 8192, this, 5, nullptr) != pdPASS) {
         recording_.store(false);
         active_.store(false);
         return false;
     }
     return true;
+}
+
+bool Turn::start(const std::string &garden_url, Listener listener)
+{
+    if (garden_url.empty() || active_.exchange(true)) return false;
+    url_ = garden_url + "/api/turn";
+    choice_.clear();
+    recording_.store(true);
+    return launch(listener);
+}
+
+bool Turn::choose(const std::string &garden_url, const std::string &keyword, Listener listener)
+{
+    if (garden_url.empty() || active_.exchange(true)) return false;
+    url_ = garden_url + "/api/session/focus";
+    cJSON *body = cJSON_CreateObject();
+    cJSON_AddStringToObject(body, "keyword", keyword.c_str());
+    char *printed = cJSON_PrintUnformatted(body);
+    choice_ = printed != nullptr ? printed : "{}";
+    cJSON_free(printed);
+    cJSON_Delete(body);
+    recording_.store(false);
+    return launch(listener);
 }
 
 void Turn::finish_recording()
@@ -84,9 +106,16 @@ void Turn::handle_line(const std::string &line)
         const std::string kind = type->valuestring;
         if (kind == "delta") listener_.delta(field("text"));
         else if (kind == "stage") listener_.stage(field("stage"));
-        else if (kind == "done") done_ = true;
-        else if (kind == "error") error_ = field("message");
-        // "transcript" and unknown types are ignored: Pond only shows the answer.
+        else if (kind == "done") {
+            done_ = true;
+            const cJSON *session = cJSON_GetObjectItemCaseSensitive(json, "session");
+            if (cJSON_IsObject(session)) {
+                in_session_ = true;
+                session_ = garden::parse_session(session);
+            }
+        } else if (kind == "error") error_ = field("message");
+        // "transcript", "keywords", "progress" and unknown types are ignored: the final
+        // line of a session turn carries the keywords and the progress again.
     }
     cJSON_Delete(json);
 }
@@ -107,7 +136,7 @@ esp_err_t Turn::on_http(esp_http_client_event_t *event)
     return ESP_OK;
 }
 
-void Turn::upload(const int16_t *pcm, size_t samples)
+void Turn::upload(const char *data, size_t bytes, const char *content_type)
 {
     esp_http_client_config_t config = {};
     config.url = url_.c_str();
@@ -120,11 +149,9 @@ void Turn::upload(const int16_t *pcm, size_t samples)
         error_ = "Out of memory.";
         return;
     }
-    esp_http_client_set_header(client, "Content-Type", "audio/L16;rate=16000;channels=1");
+    esp_http_client_set_header(client, "Content-Type", content_type);
     esp_http_client_set_header(client, "X-Bloom-Device", network::device_id().c_str());
-    esp_http_client_set_post_field(
-        client, reinterpret_cast<const char *>(pcm), static_cast<int>(samples * sizeof(int16_t))
-    );
+    esp_http_client_set_post_field(client, data, static_cast<int>(bytes));
     const esp_err_t result = esp_http_client_perform(client);
     const int status = esp_http_client_get_status_code(client);
     esp_http_client_cleanup(client);
@@ -135,6 +162,13 @@ void Turn::upload(const int16_t *pcm, size_t samples)
 
 void Turn::run()
 {
+    if (!choice_.empty()) {
+        listener_.stage("thinking");
+        upload(choice_.c_str(), choice_.size(), "application/json");
+        active_.store(false);
+        listener_.finished(error_.c_str());
+        return;
+    }
     const size_t capacity = static_cast<size_t>(MIC_SAMPLE_RATE) * max_seconds;
     auto *pcm = static_cast<int16_t *>(
         heap_caps_malloc(capacity * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
@@ -146,7 +180,8 @@ void Turn::run()
         const size_t samples = record(pcm, capacity);
         if (error_.empty()) {
             listener_.stage("sending");
-            upload(pcm, samples);
+            upload(reinterpret_cast<const char *>(pcm), samples * sizeof(int16_t),
+                   "audio/L16;rate=16000;channels=1");
         }
         heap_caps_free(pcm);
     }

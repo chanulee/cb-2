@@ -23,8 +23,11 @@ from urllib.request import Request, urlopen
 from . import PROTOCOL, __version__
 from . import config as cfg
 from .firmware import MAX_IMAGE_BYTES, Store
-from .pipeline import MAX_AUDIO_BYTES, Sessions, run_turn
+from .journey import Journey
+from .pipeline import MAX_AUDIO_BYTES, Sessions, provider, run_step, run_turn
+from .record import Recorder
 from .services import Services, json_bytes
+from .store import Tree
 
 STATIC_ROOT = Path(__file__).resolve().parent / "static"
 LOOPBACK = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
@@ -39,6 +42,8 @@ class Garden:
         self.services = Services(config, mock)
         self.sessions = Sessions(config)
         self.firmware = Store(cfg.data_dir(config) / "firmware")
+        self.journey = Journey(Tree(cfg.data_dir(config) / "tree.json"))
+        self.recorder = Recorder(cfg.data_dir(config) / "calls.jsonl", bool(config["record_calls"]))
         self.ponds: dict[str, dict] = {}
         self.turns: deque[dict] = deque(maxlen=20)
         self.turn_lock = threading.Lock()
@@ -46,7 +51,7 @@ class Garden:
 
     def ready(self) -> bool:
         return self.mock or (
-            self.services.llm.state() == "ready" and self.services.stt.state() == "ready"
+            self.services.llm_status()["state"] == "ready" and self.services.stt.state() == "ready"
         )
 
     def firmware_offer(self) -> dict | None:
@@ -59,9 +64,12 @@ class Garden:
     def hello(self, device: str, version: str, address: str) -> dict:
         if device:
             self.ponds[device] = {"address": address, "version": version, "seen": time.time()}
+            self.journey.claim(device)
         return {
+            "session": self.journey.view(device) if device else None,
             "name": "bloom-garden", "version": __version__, "protocol": PROTOCOL,
             "ready": self.ready(), "wpm": int(self.config["wpm"]),
+            "breath_seconds": float(self.config["breath_seconds"]),
             "opening": self.config["opening"], "firmware": self.firmware_offer(),
         }
 
@@ -94,10 +102,27 @@ class Garden:
             "firmware": self.firmware_offer(),
             "firmware_repo": self.config["firmware"]["github_repo"],
             "turns": list(self.turns),
+            "sessions": self.journey.overview(),
+            "provider": "mock" if self.mock else provider(self.config),
+            "recorded": self.recorder.count(),
         }
 
-    def turn(self, device: str, pcm: bytes | None = None, text: str = "") -> Iterator[dict]:
-        """Run one turn at a time and keep it in the dashboard's recent list."""
+    def tree(self) -> dict:
+        return {"branches": self.journey.tree.summary(), "sessions": self.journey.overview()}
+
+    def start_session(self, device: str, branch: str | None, for_pond: bool) -> dict:
+        """From a Pond: for itself. From the Garden screen: for the Pond seen last, or the next one."""
+        if for_pond:
+            recent = [d for d, pond in self.ponds.items() if time.time() - pond["seen"] < 120]
+            device = max(recent, key=lambda d: self.ponds[d]["seen"]) if recent else ""
+        return {"device": device, "session": self.journey.start(device, branch or None)}
+
+    def turn(self, device: str, pcm: bytes | None = None, text: str = "", keyword: str = "") -> Iterator[dict]:
+        """Run one turn at a time and keep it in the dashboard's recent list.
+
+        With a session open on this Pond the turn is the next step of that session;
+        without one it is a free reflection, as in protocol 1.
+        """
         if not self.ready():
             yield {"type": "error", "message": "Garden's models are not loaded yet."}
             return
@@ -107,7 +132,12 @@ class Garden:
         record = {"time": time.time(), "device": device, "transcript": "", "reply": "",
                   "error": "", "timing": {}, "audio_s": round(len(pcm or b"") / 32000, 1)}
         try:
-            for event in run_turn(self.config, self.sessions, device, pcm, text, self.mock):
+            if keyword or self.journey.get(device) is not None:
+                events = run_step(self.config, self.journey, device, pcm, text, keyword, self.mock, self.recorder)
+                record["transcript"] = f"[focus] {keyword}" if keyword else ""
+            else:
+                events = run_turn(self.config, self.sessions, device, pcm, text, self.mock, self.recorder)
+            for event in events:
                 if event["type"] == "transcript":
                     record["transcript"] = event["text"]
                 elif event["type"] == "done":
@@ -190,6 +220,8 @@ class Handler(BaseHTTPRequestHandler):
             ))
         elif path == "/api/status":
             self.send_json(self.garden.status())
+        elif path == "/api/tree":
+            self.send_json(self.garden.tree())
         elif path == "/firmware/pond.bin":
             store = self.garden.firmware
             if store.info() is None:
@@ -213,6 +245,27 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/text":
                 text = str(json.loads(self.read_body(8192) or b"{}").get("text", ""))[:2000]
                 self.send_events(self.garden.turn(self.device(), text=text))
+            elif path == "/api/session/start":
+                body = json.loads(self.read_body(1024) or b"{}")
+                self.send_json(self.garden.start_session(
+                    self.device(), body.get("branch"), bool(body.get("for_pond"))))
+            elif path == "/api/session/focus":
+                keyword = str(json.loads(self.read_body(1024) or b"{}").get("keyword", ""))
+                self.send_events(self.garden.turn(self.device(), keyword=keyword))
+            elif path == "/api/session/finish":
+                self.read_body(1024)
+                self.send_json({"session": self.garden.journey.finish(self.device())})
+            elif path == "/api/session/cancel":
+                device = str(json.loads(self.read_body(1024) or b"{}").get("device", self.device()))
+                self.garden.journey.cancel(device)
+                self.send_json({"ok": True})
+            elif path == "/api/flag":
+                note = str(json.loads(self.read_body(1024) or b"{}").get("note", ""))
+                flagged = self.garden.recorder.flag(self.device(), note)
+                if flagged is None:
+                    self.send_json({"error": "no question has been shown on this Pond yet"}, HTTPStatus.NOT_FOUND)
+                else:
+                    self.send_json({"ok": True, **flagged})
             elif path == "/api/firmware":
                 token = self.headers.get("X-Bloom-Token", "")
                 if not hmac.compare_digest(token, self.garden.config["upload_token"]):
@@ -239,7 +292,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.is_local():
             self.send_json({"error": "controls only work on the Garden itself"}, HTTPStatus.FORBIDDEN)
             return
-        self.read_body(1024)
+        body = self.read_body(1024)
         garden = self.garden
         if action == "quit":
             self.send_json({"ok": True})
@@ -249,6 +302,9 @@ class Handler(BaseHTTPRequestHandler):
             garden.services.stt.stop()
             garden.services.start()
             self.send_json({"ok": True})
+        elif action == "delete-branch":
+            branch = str(json.loads(body or b"{}").get("id", ""))
+            self.send_json({"ok": garden.journey.tree.delete_branch(branch)})
         elif action == "forget":
             garden.sessions.reset()
             self.send_json({"ok": True})

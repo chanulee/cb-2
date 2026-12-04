@@ -1,10 +1,13 @@
 #include "ui.hpp"
 
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
 
 #include "bsp/esp-bsp.h"
+#include "cJSON.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "lvgl.h"
@@ -42,10 +45,27 @@ Turn turn;
 Wordstream wordstream;
 std::vector<network::AccessPoint> access_points;
 
+// A session (interaction-v2/README.md). Garden decides the steps; the Pond shows them.
+garden::Session session;        // the open session, as Garden last described it
+bool in_session = false;
+bool session_turn = false;      // the turn in flight belongs to the session
+bool session_ended = false;     // that turn was the closing sentence
+bool farewell = false;          // the closing sentence is on screen
+bool finishing = false;         // the long press is being sent to Garden
+bool long_pressed = false;      // swallow the click that follows a long press
+std::string shown_key;          // the step on screen, so the next hello does not replay it
+std::string prompt;             // the line being read; it stays on screen afterwards
+std::string pending;            // text of a turn, held back until the breath is over
+int64_t breath_started_us = 0;
+int breath_ms = 0;              // 0 after a keyword choice: no pause there
+
 lv_obj_t *home = nullptr;
 lv_obj_t *hint = nullptr;
 lv_obj_t *pulse = nullptr;
 lv_obj_t *talk = nullptr;
+lv_obj_t *ring = nullptr;
+lv_obj_t *prompt_label = nullptr;
+lv_obj_t *choices = nullptr;
 lv_obj_t *settings_screen = nullptr;
 lv_obj_t *brightness_value = nullptr;
 lv_obj_t *wifi_name = nullptr;
@@ -122,33 +142,150 @@ const char *link_message()
     return "";
 }
 
+void set_shown(lv_obj_t *object, bool shown)
+{
+    if (shown) lv_obj_remove_flag(object, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(object, LV_OBJ_FLAG_HIDDEN);
+}
+
 void render_home()
 {
+    const bool choosing = in_session && session.stage == "choose" && phase == Phase::idle;
+    const bool breathing = phase == Phase::thinking && session_turn;
     const char *button_text = "Speak";
     const char *hint_text = notice.empty() ? link_message() : notice.c_str();
     uint32_t hint_color = notice.empty() ? MUTED : ALERT;
     if (phase == Phase::listening) {
         button_text = "Done";
-        hint_text = "listening";
+        hint_text = in_session ? "" : "listening";      // in a session only the circle reacts
         hint_color = ACCENT;
     } else if (phase == Phase::thinking) {
         button_text = "...";
-        hint_text = "thinking";
+        hint_text = breathing ? "" : "thinking";
         hint_color = MUTED;
     } else if (phase == Phase::reading) {
         button_text = "Stop";
         hint_text = "";
+    } else if (notice.empty() && choosing) {
+        hint_text = "What do I want to look at?";
+    } else if (notice.empty() && farewell) {
+        hint_text = "Put the Pond back on the Garden";
     }
     set_button_text(talk, button_text);
     lv_label_set_text(hint, hint_text);
     lv_obj_set_style_text_color(hint, lv_color_hex(hint_color), 0);
-    if (phase != Phase::listening) lv_obj_add_flag(pulse, LV_OBJ_FLAG_HIDDEN);
+    if (phase != Phase::listening && !breathing) lv_obj_add_flag(pulse, LV_OBJ_FLAG_HIDDEN);
+    set_shown(talk, !choosing && !breathing);
+    set_shown(choices, choosing);
+    set_shown(ring, in_session || farewell);
+    set_shown(prompt_label, phase == Phase::idle && (in_session || farewell) && !choosing && !prompt.empty());
+}
+
+// ---- session ---------------------------------------------------------------------
+std::string session_key(const garden::Session &value)
+{
+    return value.id + "|" + value.stage + "|" + value.prompt;
+}
+
+void show_prompt(const std::string &text)       // read it as a wordstream; it then stays on screen
+{
+    prompt = text;
+    lv_label_set_text(prompt_label, text.c_str());
+    phase = Phase::reading;
+    wordstream.say(text.c_str(), last_hello.wpm);
+}
+
+void on_turn_stage(const char *);
+void on_turn_delta(const char *);
+void on_turn_finished(const char *);
+
+void on_choice_clicked(lv_event_t *event)
+{
+    const auto index = reinterpret_cast<uintptr_t>(lv_event_get_user_data(event));
+    if (phase != Phase::idle || index >= session.keywords.size()) return;
+    if (!turn.choose(garden::base_url(), session.keywords[index], {on_turn_stage, on_turn_delta, on_turn_finished})) return;
+    session_turn = true;
+    pending.clear();
+    breath_ms = 0;
+    breath_started_us = esp_timer_get_time();
+    session.stage = "speak";
+    muted = false;
+    phase = Phase::thinking;
+    notice.clear();
+    render_home();
+}
+
+void show_choices()
+{
+    lv_obj_clean(choices);
+    for (size_t index = 0; index < session.keywords.size(); ++index) {
+        auto *button = make_button(choices, session.keywords[index].c_str(), on_choice_clicked, 320, 54);
+        lv_obj_remove_event_cb(button, on_choice_clicked);
+        lv_obj_add_event_cb(button, on_choice_clicked, LV_EVENT_CLICKED, reinterpret_cast<void *>(index));
+        auto *label = lv_obj_get_child(button, 0);
+        lv_obj_set_width(label, 290);
+        lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+    }
+    phase = Phase::idle;
+}
+
+void show_session()                             // put the session's current step on screen
+{
+    in_session = session.open();
+    farewell = false;
+    shown_key = session_key(session);
+    lv_arc_set_value(ring, session.progress);
+    if (session.stage == "choose") show_choices();
+    else if (!session.prompt.empty()) show_prompt(session.prompt);
+    render_home();
+}
+
+void present(lv_timer_t *)                      // the breath is over: show what Garden answered
+{
+    session_turn = false;
+    phase = Phase::idle;
+    if (session_ended) {                        // the closing sentence, shown back once
+        in_session = false;
+        farewell = true;
+        shown_key.clear();
+        lv_arc_set_value(ring, 100);
+        show_prompt(pending);
+        render_home();
+    } else if (session.open()) {
+        show_session();
+    } else {                                    // Garden had no session: it was a free turn
+        in_session = false;
+        show_prompt(pending);
+        render_home();
+    }
+}
+
+void finish_task(void *)                        // the long press: ask Garden for the closing question
+{
+    const std::string body = garden::post("/api/session/finish", "{}");
+    cJSON *json = body.empty() ? nullptr : cJSON_ParseWithLength(body.c_str(), body.size());
+    const garden::Session next = garden::parse_session(
+        json != nullptr ? cJSON_GetObjectItemCaseSensitive(json, "session") : nullptr);
+    if (json != nullptr) cJSON_Delete(json);
+    {
+        Lock lock;
+        finishing = false;
+        if (next.open() && phase == Phase::idle) {
+            session = next;
+            show_session();
+        } else {
+            notice = "I cannot end here yet";
+            render_home();
+        }
+    }
+    vTaskDelete(nullptr);
 }
 
 void greet()
 {
-    if (greeted || phase != Phase::idle || !last_hello.ok || last_hello.opening.empty() ||
-        lv_screen_active() != home) return;
+    if (greeted || in_session || farewell || phase != Phase::idle || !last_hello.ok ||
+        last_hello.opening.empty() || lv_screen_active() != home) return;
     greeted = true;
     phase = Phase::reading;
     wordstream.say(last_hello.opening.c_str(), last_hello.wpm);
@@ -160,14 +297,17 @@ void on_stream_finished()           // LVGL task, lock held
     phase = Phase::idle;
     notice.clear();
     render_home();
-    if (link == Link::ready) lv_label_set_text(hint, "Take the time I need, then press to speak");
+    if (link == Link::ready && !farewell) lv_label_set_text(hint, "Take the time I need, then press to speak");
 }
 
 // Turn callbacks: they run on the turn task and take the lock themselves.
 void on_turn_stage(const char *)
 {
     Lock lock;
-    if (phase == Phase::listening) phase = Phase::thinking;     // also reached when 60 s ran out
+    if (phase == Phase::listening) {            // also reached when 60 s ran out
+        phase = Phase::thinking;
+        breath_started_us = esp_timer_get_time();
+    }
     render_home();
 }
 
@@ -175,6 +315,10 @@ void on_turn_delta(const char *text)
 {
     Lock lock;
     if (muted) return;
+    if (session_turn) {                         // shown when the breath is over, not as it arrives
+        pending += text;
+        return;
+    }
     if (phase != Phase::reading) {
         phase = Phase::reading;
         wordstream.begin(last_hello.wpm);
@@ -189,7 +333,15 @@ void on_turn_finished(const char *error)
     if (error[0] != '\0') {
         wordstream.stop();
         phase = Phase::idle;
+        session_turn = false;
         notice = error;
+    } else if (session_turn) {
+        // Keep breathing for the rest of the pause, however fast Garden was.
+        session = turn.session();
+        session_ended = turn.in_session() && !session.open();
+        const int64_t waited_ms = (esp_timer_get_time() - breath_started_us) / 1000;
+        const uint32_t rest_ms = breath_ms > waited_ms ? static_cast<uint32_t>(breath_ms - waited_ms) : 1;
+        lv_timer_set_repeat_count(lv_timer_create(present, rest_ms, nullptr), 1);
     } else if (phase == Phase::reading && wordstream.active()) {
         wordstream.end();           // on_stream_finished() returns to idle after the last word
     } else {
@@ -201,8 +353,14 @@ void on_turn_finished(const char *error)
 
 void on_pulse_timer(lv_timer_t *)
 {
-    if (phase != Phase::listening) return;
-    const auto size = static_cast<int32_t>(150.0F + turn.level() * 260.0F);
+    const bool breathing = phase == Phase::thinking && session_turn;
+    if (phase != Phase::listening && !breathing) return;
+    float swell = turn.level();
+    if (breathing) {                            // in for four seconds, out for four
+        const float seconds = static_cast<float>(esp_timer_get_time() - breath_started_us) / 1e6F;
+        swell = 0.5F - 0.5F * std::cos(seconds * 2.0F * 3.14159265F / 8.0F);
+    }
+    const auto size = static_cast<int32_t>((breathing ? 110.0F : 150.0F) + swell * 260.0F);
     lv_obj_set_size(pulse, size, size);
     lv_obj_center(pulse);
     lv_obj_remove_flag(pulse, LV_OBJ_FLAG_HIDDEN);
@@ -210,7 +368,17 @@ void on_pulse_timer(lv_timer_t *)
 
 void on_talk_clicked(lv_event_t *)
 {
+    if (long_pressed) {
+        long_pressed = false;
+        return;
+    }
     toggle_talk();
+}
+
+void on_talk_long_pressed(lv_event_t *)
+{
+    long_pressed = true;
+    end_session();
 }
 
 // ---- navigation ------------------------------------------------------------------
@@ -404,7 +572,36 @@ void build_home()
     lv_obj_remove_flag(pulse, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(pulse, LV_OBJ_FLAG_HIDDEN);
 
+    ring = lv_arc_create(home);                 // depth of this session, around the rim
+    lv_obj_set_size(ring, 456, 456);
+    lv_obj_center(ring);
+    lv_arc_set_rotation(ring, 270);
+    lv_arc_set_bg_angles(ring, 0, 360);
+    lv_arc_set_range(ring, 0, 100);
+    lv_arc_set_value(ring, 0);
+    lv_obj_remove_style(ring, nullptr, LV_PART_KNOB);
+    lv_obj_remove_flag(ring, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_arc_width(ring, 6, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(ring, 6, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(ring, lv_color_hex(PANEL), LV_PART_MAIN);
+    lv_obj_set_style_arc_color(ring, lv_color_hex(ACCENT), LV_PART_INDICATOR);
+    lv_obj_add_flag(ring, LV_OBJ_FLAG_HIDDEN);
+
     wordstream.create(home, on_stream_finished);
+
+    prompt_label = make_text(home, "", INK, 330);
+    lv_obj_align(prompt_label, LV_ALIGN_CENTER, 0, -30);
+    lv_obj_add_flag(prompt_label, LV_OBJ_FLAG_HIDDEN);
+
+    choices = lv_obj_create(home);
+    lv_obj_remove_style_all(choices);
+    lv_obj_set_size(choices, 330, 250);
+    lv_obj_align(choices, LV_ALIGN_CENTER, 0, -34);
+    lv_obj_set_style_pad_row(choices, 10, 0);
+    lv_obj_set_flex_flow(choices, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(choices, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_remove_flag(choices, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(choices, LV_OBJ_FLAG_HIDDEN);
 
     auto *gear = make_button(home, LV_SYMBOL_SETTINGS, on_open_settings, 64, 48);
     lv_obj_set_style_bg_opa(gear, LV_OPA_TRANSP, 0);
@@ -419,6 +616,7 @@ void build_home()
     lv_obj_set_style_bg_color(talk, lv_color_hex(ACCENT), 0);
     lv_obj_set_style_text_color(talk, lv_color_hex(BACKGROUND), 0);
     lv_obj_align(talk, LV_ALIGN_BOTTOM_MID, 0, -34);
+    lv_obj_add_event_cb(talk, on_talk_long_pressed, LV_EVENT_LONG_PRESSED, nullptr);
 
     lv_timer_create(on_pulse_timer, 50, nullptr);
 }
@@ -560,7 +758,18 @@ void set_link(Link next, const garden::Hello &hello)
 {
     link = next;
     last_hello = hello;
-    if (lv_screen_active() == home && phase == Phase::idle) {
+    if (lv_screen_active() == home && phase == Phase::idle && !turn.active() && !finishing) {
+        if (hello.ok && hello.session.open() && session_key(hello.session) != shown_key) {
+            session = hello.session;            // started on the Garden's tree, or moved on there
+            notice.clear();
+            show_session();
+            return;
+        }
+        if (hello.ok && !hello.session.open() && in_session) {      // stopped on the Garden
+            in_session = false;
+            shown_key.clear();
+            prompt.clear();
+        }
         if (next == Link::ready && !notice.empty()) notice.clear();
         render_home();
         greet();
@@ -581,8 +790,13 @@ void toggle_talk()
     case Phase::idle:
         notice.clear();
         if (link != Link::ready) break;                 // the hint already says what is missing
+        if (in_session && session.stage == "choose") break;     // a keyword is chosen by touch
         if (turn.start(garden::base_url(), {on_turn_stage, on_turn_delta, on_turn_finished})) {
             muted = false;
+            farewell = false;
+            session_turn = in_session;
+            pending.clear();
+            breath_ms = last_hello.breath_ms;
             phase = Phase::listening;
         } else {
             notice = "One moment, the last answer is still arriving";
@@ -591,6 +805,7 @@ void toggle_talk()
     case Phase::listening:
         turn.finish_recording();
         phase = Phase::thinking;
+        breath_started_us = esp_timer_get_time();
         break;
     case Phase::thinking:
         break;                                          // nothing to interrupt yet
@@ -601,6 +816,13 @@ void toggle_talk()
         break;
     }
     render_home();
+}
+
+void end_session()
+{
+    if (!in_session || finishing || updating || phase != Phase::idle || lv_screen_active() != home) return;
+    finishing = true;
+    if (xTaskCreate(finish_task, "bloom_finish", 6144, nullptr, 4, nullptr) != pdPASS) finishing = false;
 }
 
 void start_update(const garden::Hello &hello)

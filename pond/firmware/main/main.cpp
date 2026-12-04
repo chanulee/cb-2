@@ -57,7 +57,9 @@ void link_task(void *)
             }
         }
         // A pushed update that found the Pond mid-turn is retried every 3 s until it is idle.
-        const uint32_t wait_ms = (link == Link::ready && !update_requested) ? 30000 : 3000;
+        // Every 2 s once ready: a session started on the Garden's tree should reach the
+        // Pond while the person is still walking over to pick it up.
+        const uint32_t wait_ms = (link == Link::ready && !update_requested) ? 2000 : 3000;
         if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait_ms)) > 0) update_requested = true;
     }
 }
@@ -70,14 +72,23 @@ void button_task(void *)
     config.mode = GPIO_MODE_INPUT;
     config.pull_up_en = GPIO_PULLUP_ENABLE;
     gpio_config(&config);
-    bool was_down = false;
+    // A short press talks; holding for 0.8 s ends the session (the "long press").
+    constexpr int LONG_PRESS_TICKS = 800 / 30;
+    int held = 0;
     while (true) {
         const bool down = gpio_get_level(BOOT_BUTTON) == 0;
-        if (down && !was_down) {
-            bloom::ui::Lock lock;
-            bloom::ui::toggle_talk();
+        if (down) {
+            if (++held == LONG_PRESS_TICKS) {
+                bloom::ui::Lock lock;
+                bloom::ui::end_session();
+            }
+        } else {
+            if (held > 0 && held < LONG_PRESS_TICKS) {
+                bloom::ui::Lock lock;
+                bloom::ui::toggle_talk();
+            }
+            held = 0;
         }
-        was_down = down;
         vTaskDelay(pdMS_TO_TICKS(30));
     }
 }

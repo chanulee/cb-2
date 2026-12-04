@@ -13,8 +13,11 @@ GARDEN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DATA="${BLOOM_DATA_DIR:-$HOME/.local/share/bloom}"
 LEGACY="${BLOOM_SCRATCH_DIR:-$HOME/.gemini/antigravity/scratch}"    # the earlier g4q4 setup
 REPO="${BLOOM_GITHUB_REPO:-chanulee/cb-2}"
-LLM_MODEL="gemma-4-E2B-it-Q4_K_M.gguf"
-LLM_MODEL_URL="https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/main/$LLM_MODEL"
+case "${BLOOM_LLM:-qwen}" in      # qwen: better questions. gemma: about twice as fast.
+    gemma) LLM_MODEL="gemma-4-E2B-it-Q4_K_M.gguf"; LLM_REPO="unsloth/gemma-4-E2B-it-GGUF"; LLM_SIZE="3.1 GB" ;;
+    *)     LLM_MODEL="Qwen3.5-4B-Q4_K_M.gguf";     LLM_REPO="unsloth/Qwen3.5-4B-GGUF";     LLM_SIZE="2.7 GB" ;;
+esac
+LLM_MODEL_URL="https://huggingface.co/$LLM_REPO/resolve/main/$LLM_MODEL"
 STT_MODEL="${BLOOM_STT_MODEL:-base.en}"
 
 SKIP_FLASH=0; SKIP_MODELS=0; AUTOSTART=0
@@ -86,7 +89,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------------
-step "Language model (llama.cpp + Gemma 4 E2B)"
+step "Language model (llama.cpp + $LLM_MODEL)"
 build() {   # build <name> <git url> <cmake target> [extra cmake flags...]
     local name="$1" url="$2" target="$3"; shift 3
     if [ ! -d "$DATA/$name/.git" ]; then
@@ -107,7 +110,7 @@ else
     if found="$(first_existing "$DATA/models/$LLM_MODEL" "$LEGACY/models/$LLM_MODEL")"; then
         note "Model: $found"
     else
-        note "Downloading $LLM_MODEL (3.1 GB)"
+        note "Downloading $LLM_MODEL ($LLM_SIZE)"
         curl -L --fail --continue-at - -o "$DATA/models/$LLM_MODEL.part" "$LLM_MODEL_URL"
         mv "$DATA/models/$LLM_MODEL.part" "$DATA/models/$LLM_MODEL"
     fi

@@ -23,6 +23,8 @@ void set_link(Link link, const garden::Hello &hello);
 bool idle();
 /** The talk button: start speaking, finish speaking, or stop the answer. */
 void toggle_talk();
+/** The long press: in a session, go to the closing question now. */
+void end_session();
 /** Switch to the update screen and install the firmware Garden offers. */
 void start_update(const garden::Hello &hello);
 

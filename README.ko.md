@@ -27,7 +27,7 @@ curl -fsSL https://raw.githubusercontent.com/chanulee/cb-2/main/install.sh | bas
 ```
 
 비밀번호를 한 번 묻고, 일곱 단계를 차례로 진행합니다. 시스템 패키지, CUDA와 스왑,
-llama.cpp와 Gemma 4 E2B 모델(3.1 GB), whisper.cpp와 `base.en` 모델, 바탕화면
+llama.cpp와 Qwen3.5-4B 모델(2.7 GB), whisper.cpp와 `base.en` 모델, 바탕화면
 아이콘, Pond 펌웨어, Garden 시작 순서입니다. 처음 실행하면 30분에서 60분이
 걸리는데, 거의 전부 컴파일과 다운로드 시간입니다. 이미 끝난 단계는 건너뛰므로
 다시 실행해도 됩니다.
@@ -47,6 +47,31 @@ Jetson을 재부팅한 뒤에는 바탕화면의 **Bloom Garden**을 더블클�
 "Quit Garden"을 누릅니다. `./garden/install.sh --autostart`를 실행하면 로그인할
 때마다 자동으로 시작합니다.
 
+## 맥에서 관리하기
+
+같은 Wi-Fi에 있는 맥에서 `mac/bloom`으로 Jetson과 Pond를 설치, 배포, 시작, 점검합니다.
+SSH를 씁니다. 처음 설치는 [`SETUP.ko.md`](SETUP.ko.md), 명령 전체는 [`mac/README.md`](mac/README.md)(영어)를
+보세요. 개발 중에는 로컬 모델 대신 Gemini API를 쓸 수 있고, 그때는 말한 내용이 글자로 집
+네트워크 밖으로 나갑니다.
+
+## 한 세션이 진행되는 과정
+
+Garden 화면에서 `http://<jetson>.local:8765/tree.html`을 열고 가지 하나를 누르거나
+**+ new branch**를 누릅니다. 그 뒤 세션은 Pond에서 진행됩니다.
+
+1. Pond가 첫 질문을 보여 줍니다. 말합니다.
+2. Garden이 받아 적는 동안 Pond가 8초 동안 호흡합니다. 그 뒤 내가 한 말에서 뽑은
+   구절 서너 개를 보여 줍니다. 하나를 누르면 그것이 Focus입니다.
+3. Garden이 그 Focus에 대해 내 목소리로 질문을 하나씩 합니다. 답이 구체적일수록
+   화면 둘레의 고리가 찹니다. 두 번에서 네 번 주고받은 뒤 고정 질문 "What if the
+   exact opposite of what I just said were true?"가 나오고, 전에 온 적 있는 가지라면
+   지난번 마무리 문장이 그대로 나옵니다.
+4. 내 말 한 문장으로 마무리합니다. 말한 그대로 저장되어 가지의 새 잔가지가 됩니다.
+
+각 단계의 규칙은 [`interaction-v2/README.md`](interaction-v2/README.md)에 있습니다.
+**Pond 펌웨어는 아직 세션을 진행하지 못합니다.** 그때까지는 브라우저에서 도는 Pond를
+씁니다: `http://<jetson>.local:8765/pond.html`. 펌웨어는 아래의 자유 턴만 합니다.
+
 ## 한 턴이 진행되는 과정
 
 ```text
@@ -54,7 +79,7 @@ Pond                                   Garden (Jetson)
 ────                                   ───────────────
 Speak를 누르고 말한 뒤 Done
 16 kHz 모노 PCM  ── POST /api/turn ──▶ whisper.cpp  (음성 인식, GPU)
-                                       llama.cpp    (Gemma 4 E2B, 스트리밍, GPU)
+                                       llama.cpp    (언어 모델, 스트리밍, GPU)
 한 단어씩 표시  ◀── 답의 조각마다 ──── {"type":"delta","text":" What"} ...
                     JSON 한 줄
 ```
@@ -78,16 +103,18 @@ Speak를 누르고 말한 뒤 Done
 
 | 항목 | 기본값 | 바꾸는 곳 |
 | --- | --- | --- |
-| 언어 모델 | `llama-server`로 돌리는 Gemma 4 E2B Q4_K_M, 컨텍스트 2048 토큰 | `~/.config/bloom/garden.json`의 `llm` |
+| 언어 모델 | `llama-server`로 돌리는 Qwen3.5-4B Q4_K_M, 컨텍스트 4096 토큰 | `~/.config/bloom/garden.json`의 `llm`, 설치할 때 `BLOOM_LLM=gemma` |
+| 호흡 시간 | 최소 8초 | `garden.json`의 `breath_seconds` |
 | 음성 인식 | `whisper-server`로 돌리는 `ggml-base.en` | `garden.json`의 `stt`, `language` |
 | 모델에 주는 지시문 | 1인칭 내면의 목소리, 질문 하나, 45단어 이내 | `~/.config/bloom/system_prompt.txt` |
 | 읽기 속도 | 분당 270단어 | `garden.json`의 `wpm` |
 | 대화 기억 | 최근 6번의 주고받음, 20분 동안 조용하면 잊음 | `history_turns`, `session_idle_minutes` |
 | 펌웨어 업데이트 | "Update Ponds now"를 누를 때 | `firmware.auto_install: true`로 두면 Pond가 스스로 설치 |
 
-모델 선택은 [`archive/garden/g4q4-setup`](archive/garden/g4q4-setup)의 측정 결과를
-따랐습니다. E2B Q4_K_M은 Orin Nano Super의 GPU에 전부 올라가고, 8 GB 안에서 음성
-인식이 쓸 메모리를 남깁니다.
+모델 선택은 [`garden/README.md`](garden/README.md#choosing-the-language-model)의 비교
+결과를 따랐습니다. Qwen3.5-4B가 가장 구체적인 질문을 썼고, 깊이 들어간 세션과 얕은
+세션을 구분했습니다. Jetson에서의 속도는 아직 재지 않았습니다. Gemma 4 E2B가 더 빠른
+대안입니다.
 
 ## 이번 첫 버전의 한계
 
@@ -95,6 +122,10 @@ Speak를 누르고 말한 뒤 Done
   기본 음성 모델도 영어 전용입니다. Garden은 모델이 낸 글을 ASCII로 줄여서
   보냅니다.
 - **소리 출력이 없습니다.** 답은 읽는 것이고, 음성으로 나오지 않습니다.
+- **세션은 Garden과 브라우저 Pond에서만 됩니다.** Pond 펌웨어에는 아직 키워드 화면,
+  호흡, 진행 고리가 없습니다.
+- **성찰 내용은 Jetson에 저장됩니다.** `~/.local/share/bloom/tree.json`에 끝난 세션의
+  전체 대화가 일반 텍스트로 들어갑니다.
 - **펌웨어는 CI에서 컴파일만 확인했고 실제 기기에서 돌려보지 않았습니다.**
   [`pond/README.ko.md`](pond/README.ko.md)의 첫 실행 점검 목록을 실제 하드웨어에서
   확인해야 합니다.
@@ -110,6 +141,7 @@ garden/install.sh        Jetson에서 실행되는 일곱 단계
 garden/flash_pond.py     Pond의 첫 USB 플래시, Wi-Fi 정보 포함
 garden/launcher/         바탕화면 아이콘과 시작 스크립트
 garden/bloom_garden/     서버, 턴 처리, 모델 프로세스 관리, 대시보드
+mac/bloom                맥에서 쓰는 도구: 설치, 배포, 상태, 점검, 펌웨어
 pond/firmware/           ESP-IDF 프로젝트
 pond/publish.sh          펌웨어 빌드를 Garden에 넘기기
 PROTOCOL.md              Pond와 Garden 사이의 통신 규약
