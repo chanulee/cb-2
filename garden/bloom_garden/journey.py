@@ -22,6 +22,7 @@ import time
 import uuid
 from typing import Callable, Iterator
 
+from .pipeline import display_text
 from .store import Tree
 
 OPENING_NEW = "How was my day today?"
@@ -203,10 +204,12 @@ class Session:
         return sum(1 for turn in self.turns if turn["kind"] == "socratic")
 
     def view(self) -> dict:
+        """What a Pond is told. Its font draws ASCII only, so the text is reduced to that."""
         return {
-            "id": self.id, "stage": self.stage, "kind": self.kind, "prompt": self.prompt,
-            "progress": self.progress, "keywords": self.keywords, "focus": self.focus,
-            "branch": self.branch_id, "branch_name": self.branch_name,
+            "id": self.id, "stage": self.stage, "kind": self.kind, "prompt": display_text(self.prompt),
+            "progress": self.progress, "keywords": [display_text(k) for k in self.keywords],
+            "focus": display_text(self.focus), "branch": self.branch_id,
+            "branch_name": display_text(self.branch_name),
         }
 
     def conversation(self) -> str:
