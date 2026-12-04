@@ -47,6 +47,13 @@ Jetson을 재부팅한 뒤에는 바탕화면의 **Bloom Garden**을 더블클�
 "Quit Garden"을 누릅니다. `./garden/install.sh --autostart`를 실행하면 로그인할
 때마다 자동으로 시작합니다.
 
+## 맥에서 관리하기
+
+같은 Wi-Fi에 있는 맥에서 `mac/bloom`으로 Jetson과 Pond를 설치, 배포, 시작, 점검합니다.
+SSH를 씁니다. 처음 설치는 [`SETUP.ko.md`](SETUP.ko.md), 명령 전체는 [`mac/README.md`](mac/README.md)(영어)를
+보세요. 개발 중에는 로컬 모델 대신 Gemini API를 쓸 수 있고, 그때는 말한 내용이 글자로 집
+네트워크 밖으로 나갑니다.
+
 ## 한 세션이 진행되는 과정
 
 Garden 화면에서 `http://<jetson>.local:8765/tree.html`을 열고 가지 하나를 누르거나
@@ -134,6 +141,7 @@ garden/install.sh        Jetson에서 실행되는 일곱 단계
 garden/flash_pond.py     Pond의 첫 USB 플래시, Wi-Fi 정보 포함
 garden/launcher/         바탕화면 아이콘과 시작 스크립트
 garden/bloom_garden/     서버, 턴 처리, 모델 프로세스 관리, 대시보드
+mac/bloom                맥에서 쓰는 도구: 설치, 배포, 상태, 점검, 펌웨어
 pond/firmware/           ESP-IDF 프로젝트
 pond/publish.sh          펌웨어 빌드를 Garden에 넘기기
 PROTOCOL.md              Pond와 Garden 사이의 통신 규약

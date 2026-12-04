@@ -37,6 +37,7 @@ NVS_SIZE = "0x6000"
 def find_port() -> str | None:
     by_id = sorted(glob.glob("/dev/serial/by-id/*Espressif*"))
     ports = by_id or sorted(glob.glob("/dev/ttyACM*") + glob.glob("/dev/ttyUSB*"))
+    ports = ports or sorted(glob.glob("/dev/cu.usbmodem*") + glob.glob("/dev/cu.wchusbserial*"))   # macOS
     return ports[0] if ports else None
 
 
@@ -106,7 +107,7 @@ def ask_wifi(arguments: argparse.Namespace) -> tuple[str, str] | None:
     return ssid, getpass.getpass("  Password: ")
 
 
-def nvs_image(ssid: str, password: str, directory: Path) -> Path:
+def nvs_image(values: dict[str, str], directory: Path) -> Path:
     """Build the NVS partition that pond/firmware/main/settings.cpp reads."""
     table, image = directory / "nvs.csv", directory / "nvs.bin"
     with table.open("w", newline="") as file:
@@ -114,8 +115,7 @@ def nvs_image(ssid: str, password: str, directory: Path) -> Path:
         writer.writerows([
             ["key", "type", "encoding", "value"],
             ["bloom", "namespace", "", ""],
-            ["ssid", "data", "string", ssid],
-            ["password", "data", "string", password],
+            *([key, "data", "string", value] for key, value in values.items()),
         ])
     subprocess.run(
         [sys.executable, "-m", "esp_idf_nvs_partition_gen", "generate", str(table), str(image), NVS_SIZE],
@@ -142,6 +142,7 @@ def main() -> int:
     parser.add_argument("--ssid", help="Wi-Fi name to store on the Pond")
     parser.add_argument("--password", help="Wi-Fi password to store on the Pond")
     parser.add_argument("--no-wifi", action="store_true", help="do not store Wi-Fi; set it on the Pond's screen")
+    parser.add_argument("--garden", help="Garden address to store (host or host:port); default: the Pond finds it by mDNS")
     parser.add_argument("--ask", action="store_true", help="ask before starting (used by install.sh)")
     arguments = parser.parse_args()
 
@@ -165,7 +166,10 @@ def main() -> int:
     wifi = ask_wifi(arguments)
     try:
         with tempfile.TemporaryDirectory(prefix="bloom-flash-") as directory:
-            nvs = nvs_image(*wifi, Path(directory)) if wifi else None
+            values = {"ssid": wifi[0], "password": wifi[1]} if wifi else {}
+            if arguments.garden:
+                values["garden"] = arguments.garden
+            nvs = nvs_image(values, Path(directory)) if values else None
             print("\nWriting firmware. Do not unplug the Pond.")
             write_flash(port, "0x0", image, last=nvs is None)
             if nvs:

@@ -11,6 +11,7 @@ import unicodedata
 import uuid
 import wave
 from typing import Iterable, Iterator
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from . import config as cfg
@@ -87,14 +88,51 @@ def transcribe(config: dict, wav: bytes) -> str:
     return clean_transcript(str(result.get("text", "")))
 
 
+THINKING_ROOM = 1024      # Gemini counts its thinking against max_tokens
+
+
+def provider(config: dict) -> str:
+    return "gemini" if config["llm"].get("provider") == "gemini" else "local"
+
+
+def model_name(config: dict) -> str:
+    return config["gemini"]["model"] if provider(config) == "gemini" else "local"
+
+
+def chat_request(config: dict, payload: dict) -> Request:
+    """The same OpenAI-style body goes to llama-server or to Gemini's compatible endpoint."""
+    if provider(config) == "gemini":
+        gemini = config["gemini"]
+        if not gemini["api_key"]:
+            raise RuntimeError("no Gemini API key is set (mac/bloom key)")
+        payload = {**payload, "model": gemini["model"], "max_tokens": payload["max_tokens"] + THINKING_ROOM,
+                   "reasoning_effort": gemini["reasoning_effort"]}
+        url = f"{gemini['url'].rstrip('/')}/chat/completions"
+        headers = {"Content-Type": "application/json", "Authorization": f"Bearer {gemini['api_key']}"}
+    else:
+        payload = {**payload, "model": "local", **NO_THINKING}
+        url = f"{config['llm']['url'].rstrip('/')}/v1/chat/completions"
+        headers = {"Content-Type": "application/json"}
+    return Request(url, data=json.dumps(payload).encode(), headers=headers, method="POST")
+
+
+def explain(error: HTTPError) -> RuntimeError:
+    """The API's own sentence, which says more than 'Bad Request'."""
+    try:
+        detail = json.loads(error.read() or b"{}")
+        detail = detail[0] if isinstance(detail, list) and detail else detail
+        message = (detail.get("error") or {}).get("message") or error.reason
+    except (ValueError, AttributeError):
+        message = error.reason
+    return RuntimeError(f"the model API answered {error.code}: {message}")
+
+
 def chat_payload(config: dict, messages: list[dict]) -> dict:
     return {
-        "model": "local",
         "messages": [{"role": "system", "content": cfg.system_prompt()}, *messages],
         "temperature": config["llm"]["temperature"],
         "max_tokens": config["llm"]["max_tokens"],
         "stream": True,
-        **NO_THINKING,
     }
 
 
@@ -114,33 +152,52 @@ def parse_sse(lines: Iterable[bytes]) -> Iterator[str]:
 
 
 def stream_chat(config: dict, messages: list[dict]) -> Iterator[str]:
-    request = Request(
-        f"{config['llm']['url'].rstrip('/')}/v1/chat/completions",
-        data=json.dumps(chat_payload(config, messages)).encode(),
-        headers={"Content-Type": "application/json"}, method="POST",
-    )
-    with urlopen(request, timeout=120) as response:  # noqa: S310 - local URL chosen by owner
-        yield from parse_sse(response)
+    try:
+        with urlopen(chat_request(config, chat_payload(config, messages)), timeout=120) as response:  # noqa: S310
+            yield from parse_sse(response)
+    except HTTPError as error:
+        raise explain(error) from None
 
 
 def complete_json(config: dict, system: str, user: str, schema: dict, max_tokens: int) -> Iterator[str]:
-    """Stream a reply that llama-server constrains to the JSON schema."""
+    """Stream a reply that the model server constrains to the JSON schema."""
     payload = {
-        "model": "local",
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
         "temperature": config["llm"]["json_temperature"],
         "max_tokens": max_tokens,
         "stream": True,
         "response_format": {"type": "json_schema", "json_schema": {"name": "reply", "strict": True, "schema": schema}},
-        **NO_THINKING,
     }
-    request = Request(
-        f"{config['llm']['url'].rstrip('/')}/v1/chat/completions",
-        data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json"}, method="POST",
-    )
-    with urlopen(request, timeout=120) as response:  # noqa: S310 - local URL chosen by owner
+    try:
+        response = urlopen(chat_request(config, payload), timeout=120)  # noqa: S310 - URL chosen by owner
+    except HTTPError as error:
+        if error.code != 400 or provider(config) == "local":
+            raise explain(error) from None
+        # A hosted API that refuses this schema: ask for plain JSON and describe the shape.
+        error.close()
+        payload["response_format"] = {"type": "json_object"}
+        payload["messages"][0]["content"] = (
+            f"{system}\n\nAnswer with one JSON object that fits this schema:\n{json.dumps(schema)}")
+        try:
+            response = urlopen(chat_request(config, payload), timeout=120)  # noqa: S310
+        except HTTPError as second:
+            raise explain(second) from None
+    with response:
         yield from parse_sse(response)
+
+
+def recorded(pieces: Iterator[str], recorder, **about) -> Iterator[str]:
+    """Pass the pieces through and write the call down when the stream ends or is dropped."""
+    started, reply, finished = time.monotonic(), "", False
+    try:
+        for piece in pieces:
+            reply += piece
+            yield piece
+        finished = True
+    finally:
+        getattr(pieces, "close", lambda: None)()
+        if recorder is not None and reply:
+            recorder.call(reply=reply, ms=int((time.monotonic() - started) * 1000), complete=finished, **about)
 
 
 def mock_chat(_config: dict, _messages: list[dict]) -> Iterator[str]:
@@ -190,7 +247,7 @@ def hear(config: dict, pcm: bytes | None, text: str, mock: bool) -> tuple[str, s
 
 def run_turn(
     config: dict, sessions: Sessions, device: str,
-    pcm: bytes | None = None, text: str = "", mock: bool = False,
+    pcm: bytes | None = None, text: str = "", mock: bool = False, recorder=None,
 ) -> Iterator[dict]:
     """Yield the protocol events of one free turn. Errors become a final error event."""
     started = time.monotonic()
@@ -213,7 +270,11 @@ def run_turn(
 
         messages = sessions.history(device) + [{"role": "user", "content": transcript}]
         reply = ""
-        for delta in (mock_chat if mock else stream_chat)(config, messages):
+        pieces = recorded(
+            (mock_chat if mock else stream_chat)(config, messages), recorder, kind="turn", device=device,
+            session="", provider="mock" if mock else provider(config), model=model_name(config),
+            messages=[{"role": "system", "content": cfg.system_prompt()}, *messages])
+        for delta in pieces:
             shown = display_text(delta)
             if not reply:
                 shown = shown.lstrip()
@@ -236,7 +297,7 @@ def run_turn(
 
 def run_step(
     config: dict, journey, device: str,
-    pcm: bytes | None = None, text: str = "", keyword: str = "", mock: bool = False,
+    pcm: bytes | None = None, text: str = "", keyword: str = "", mock: bool = False, recorder=None,
 ) -> Iterator[dict]:
     """One step of a session: the person spoke, or (keyword) chose their Focus."""
     from .journey import mock_complete
@@ -248,9 +309,15 @@ def run_step(
         return int((time.monotonic() - started) * 1000)
 
     def complete(system: str, user: str, schema: dict, max_tokens: int) -> Iterator[str]:
-        if mock:
-            return mock_complete(system, user, schema, max_tokens)
-        return complete_json(config, system, user, schema, max_tokens)
+        pieces = (mock_complete(system, user, schema, max_tokens) if mock
+                  else complete_json(config, system, user, schema, max_tokens))
+        properties = schema["properties"]
+        kind = "keywords" if "keywords" in properties else "question" if "question" in properties else "depth"
+        open_session = journey.get(device)
+        return recorded(
+            pieces, recorder, kind=kind, device=device, session=open_session.id if open_session else "",
+            provider="mock" if mock else provider(config), model=model_name(config),
+            messages=[{"role": "system", "content": system}, {"role": "user", "content": user}])
 
     try:
         if keyword:

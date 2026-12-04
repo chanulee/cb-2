@@ -40,6 +40,7 @@
   <div class="row">
     <button class="act primary" id="done">Done</button>
     <button class="act" id="again">Show the question again</button>
+    <button class="act" id="flag" title="Marks the question on screen in calls.jsonl, so it is left out when a model is trained">Strange question</button>
     <button class="act" id="finish">End (long press)</button>
     <button class="act" id="start">New branch</button>
     <span class="muted">This page stands in for the Pond. Choose a branch on the <a href="/tree.html" target="tree">tree</a>.</span>
@@ -144,6 +145,10 @@ $('done').onclick = () => {
 };
 $('say').addEventListener('keydown', event => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) $('done').click(); });
 $('again').onclick = () => { if (session && session.prompt) { lastPrompt = ''; show(session); } };
+$('flag').onclick = async () => {
+  const data = await (await fetch('/api/flag', {method: 'POST', headers, body: '{}'})).json();
+  hint(data.ok ? 'marked as strange' : data.error || '');
+};
 $('finish').onclick = async () => {
   const response = await fetch('/api/session/finish', {method: 'POST', headers, body: '{}'});
   const data = await response.json();

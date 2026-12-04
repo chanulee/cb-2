@@ -152,10 +152,10 @@ class Services:
         if self.mock:
             self.llm.detail = self.stt.detail = "mock mode: no model is loaded"
             return
-        for service, (binary, model), build, what in (
-            (self.llm, cfg.find_llm(self.config), llm_command, "llama-server"),
-            (self.stt, cfg.find_stt(self.config), stt_command, "whisper-server"),
-        ):
+        wanted = [(self.stt, cfg.find_stt(self.config), stt_command, "whisper-server")]
+        if not self.remote_llm():       # with a hosted model the GPU memory stays free
+            wanted.insert(0, (self.llm, cfg.find_llm(self.config), llm_command, "llama-server"))
+        for service, (binary, model), build, what in wanted:
             if binary is None or model is None:
                 missing = what if binary is None else "a model file"
                 service.detail = f"{missing} not found; run garden/install.sh"
@@ -169,12 +169,24 @@ class Services:
         self.stt.stop()
         self.advert.stop()
 
+    def remote_llm(self) -> bool:
+        return self.config["llm"].get("provider") == "gemini"
+
+    def llm_status(self) -> dict:
+        if not self.remote_llm():
+            return self.llm.status()
+        gemini = self.config["gemini"]
+        if not gemini["api_key"]:
+            return {"state": "missing", "detail": "Gemini is chosen but no API key is set (mac/bloom key)", "log": []}
+        return {"state": "ready", "log": [],
+                "detail": f"Gemini API, {gemini['model']}: what is said leaves this network as text"}
+
     def status(self) -> dict:
         if self.mock:
             mock = {"state": "ready", "detail": "mock mode: no model is loaded", "log": []}
             return {"llm": mock, "stt": mock, "discovery": self.advert.status(), "mock": True}
         return {
-            "llm": self.llm.status(), "stt": self.stt.status(),
+            "llm": self.llm_status(), "stt": self.stt.status(),
             "discovery": self.advert.status(), "mock": False,
         }
 

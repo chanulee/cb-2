@@ -88,6 +88,7 @@ the order of the steps; the Pond shows what it is given and sends back speech or
 | `POST /api/session/focus` | `{"keyword":"said yes right away"}` | event stream |
 | `POST /api/session/finish` | `{}` (the long press) | `{"session"}`, now at the closing question |
 | `POST /api/session/cancel` | `{}` or `{"device":"pond-a1b2c3"}` | `{"ok":true}`; nothing is saved |
+| `POST /api/flag` | `{}` or `{"note":"..."}` | `{"ok":true,"call","reply"}`: the last question shown on this Pond is marked as one the person rejects; `404` when none was shown |
 
 The session object:
 

@@ -45,6 +45,12 @@ the models and opens the dashboard; closing the browser does not stop it. Right-
 the icon and choose "Stop Bloom Garden", or press "Quit Garden" in the dashboard, to
 free the memory. `./garden/install.sh --autostart` makes it start at every login.
 
+## Managing it from a Mac
+
+`mac/bloom` installs, deploys, starts and checks the Jetson and the Pond from a Mac on the
+same Wi-Fi, over SSH: [`mac/README.md`](mac/README.md). For development Garden can ask the
+Gemini API in place of the local model; what is said then leaves the home network as text.
+
 ## How a session works
 
 Open `http://<jetson>.local:8765/tree.html` on the Garden's screen and touch a branch,
@@ -131,6 +137,7 @@ garden/install.sh        the seven setup steps on the Jetson
 garden/flash_pond.py     first USB flash of the Pond, with Wi-Fi
 garden/launcher/         desktop icon and start script
 garden/bloom_garden/     server, turn pipeline, model processes, dashboard
+mac/bloom                Mac-side tool: install, deploy, status, check, firmware
 pond/firmware/           ESP-IDF project
 pond/publish.sh          hand a firmware build to Garden
 PROTOCOL.md              the Pond and Garden wire format

@@ -1,0 +1,1012 @@
+#!/usr/bin/env python3
+"""bloom: run and manage Bloom 2 from a Mac.
+
+The Garden and its models live on the Jetson. This tool reaches it over SSH (to
+install, deploy, start and stop) and over HTTP (to read status and test the Pond
+protocol). Nothing model-related is installed on the Mac. Python standard library only.
+
+    mac/bloom connect chanwoo@192.168.45.31    remember the Jetson, test SSH
+    mac/bloom install                          copy this checkout there, run the installer
+    mac/bloom deploy                           copy this checkout there, restart Garden
+    mac/bloom status                           models, Ponds, firmware, last turn
+    mac/bloom check                            walk the Pond protocol end to end
+    mac/bloom key                              paste a Gemini API key; it is stored on the Jetson
+    mac/bloom model gemini | local             which language model Garden asks
+    mac/bloom setup                            all of the first-time steps, one question at a time
+    mac/bloom open tree.html                   Garden's pages on the Mac, controls working
+    mac/bloom local                            Garden on the Mac, models on the Jetson
+    mac/bloom fw build | publish | flash | monitor
+
+Run `mac/bloom <command> -h` for the options of one command.
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import getpass
+import json
+import os
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import wave
+import webbrowser
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+REPO = Path(__file__).resolve().parents[1]
+CONFIG_DIR = Path(os.environ.get("BLOOM_MAC_DIR", "~/.config/bloom")).expanduser()
+CONFIG_PATH = CONFIG_DIR / "mac.json"
+MAC_DATA = Path(os.environ.get("BLOOM_MAC_DATA", "~/.local/share/bloom-mac")).expanduser()
+SSH = os.environ.get("BLOOM_SSH", "ssh")
+DEFAULTS = {"ssh": "", "host": "", "port": 8765, "remote_dir": "cb-2"}
+
+# Paths on the Jetson, relative to the home directory (where SSH commands start).
+REMOTE_CONFIG = ".config/bloom/garden.json"
+REMOTE_DATA = ".local/share/bloom"
+
+# Ports on the Mac that the SSH tunnel maps to the Jetson's loopback.
+TUNNEL = {"garden": 18765, "llm": 18080, "stt": 18081}
+TUNNEL_REMOTE = {"garden": 8765, "llm": 8080, "stt": 8081}
+
+DEPLOY_EXCLUDES = (
+    ".git", ".claude", ".DS_Store", "archive", "__pycache__", "*.pyc", "build",
+    "managed_components", "dependencies.lock", "sdkconfig", "sdkconfig.old", ".pio",
+)
+IDF_IMAGE = "espressif/idf:release-v5.5"        # the image CI builds with
+MERGE = "python -m esptool --chip esp32s3 merge_bin -o bloom-pond-factory.bin @flash_args"
+CHECK_DEVICE = "check-mac"
+CHECK_SPEECH = "I said yes to the new project right away. It needs four weeks I do not have."
+
+
+class Fail(Exception):
+    """An error to show without a traceback."""
+
+
+def say(text: str = "") -> None:
+    print(text, flush=True)
+
+
+def mark(ok: bool | None, text: str) -> bool:
+    say(f"  {'ok  ' if ok else 'FAIL' if ok is False else '--  '} {text}")
+    return ok is not False
+
+
+# ---- settings -----------------------------------------------------------------------
+def load() -> dict:
+    stored = json.loads(CONFIG_PATH.read_text()) if CONFIG_PATH.is_file() else {}
+    return {**DEFAULTS, **stored}
+
+
+def save(config: dict) -> None:
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    CONFIG_PATH.write_text(json.dumps(config, indent=2) + "\n")
+
+
+def target(config: dict) -> str:
+    if not config["ssh"]:
+        raise Fail("No Jetson set yet. Run: mac/bloom connect <user>@<address>")
+    return config["ssh"]
+
+
+def garden_url(config: dict, args: argparse.Namespace | None = None) -> str:
+    """Base URL of the Garden: --url, else the Jetson on the LAN."""
+    if args is not None and getattr(args, "url", None):
+        return args.url.rstrip("/")
+    if not config["host"]:
+        raise Fail("No Jetson set yet. Run: mac/bloom connect <user>@<address>  (or pass --url)")
+    return f"http://{config['host']}:{config['port']}"
+
+
+# ---- SSH ----------------------------------------------------------------------------
+def ssh_base(extra: list[str] | None = None) -> list[str]:
+    """One shared connection, so a run of commands asks for the password at most once."""
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    return [SSH, "-o", "ControlMaster=auto", "-o", f"ControlPath={CONFIG_DIR}/ssh-%C",
+            "-o", "ControlPersist=120", *(extra or [])]
+
+
+def remote(config: dict, command: str, *, tty: bool = False, capture: bool = False,
+           check: bool = True, stdin: bytes | None = None) -> subprocess.CompletedProcess:
+    argv = ssh_base(["-t"] if tty else []) + [target(config), command]
+    result = subprocess.run(argv, capture_output=capture, input=stdin, check=False)
+    if check and result.returncode != 0:
+        detail = (result.stderr or b"").decode(errors="replace").strip() if capture else ""
+        raise Fail(f"On the Jetson, this failed ({result.returncode}): {command}\n{detail}".rstrip())
+    return result
+
+
+def remote_text(config: dict, command: str, check: bool = True) -> str:
+    return remote(config, command, capture=True, check=check).stdout.decode(errors="replace").strip()
+
+
+def remote_python(config: dict, script: str, *arguments: str, stdin: bytes | None = None) -> str:
+    quoted = " ".join(shlex.quote(a) for a in arguments)
+    result = remote(config, f"python3 -c {shlex.quote(script)} {quoted}", capture=True, stdin=stdin)
+    return result.stdout.decode(errors="replace").strip()
+
+
+# ---- HTTP ---------------------------------------------------------------------------
+def http(url: str, body: bytes | None = None, headers: dict | None = None, timeout: float = 10):
+    request = Request(url, data=body, headers=headers or {}, method="POST" if body is not None else "GET")
+    return urlopen(request, timeout=timeout)  # noqa: S310 - the user's own Garden
+
+
+def get_json(url: str, headers: dict | None = None, timeout: float = 5) -> dict:
+    with http(url, headers=headers, timeout=timeout) as response:
+        return json.load(response)
+
+
+def post_json(url: str, value: object = None, headers: dict | None = None, timeout: float = 30) -> dict:
+    try:
+        with http(url, json.dumps(value or {}).encode(), headers, timeout) as response:
+            return json.load(response)
+    except HTTPError as error:
+        try:
+            raise Fail(f"{url}: {json.load(error).get('error', error.reason)}") from None
+        except ValueError:
+            raise Fail(f"{url}: {error.reason}") from None
+
+
+def events(url: str, body: bytes, headers: dict, timeout: float = 180) -> list[dict]:
+    """POST and read a newline-delimited JSON stream to its end."""
+    with http(url, body, headers, timeout) as response:
+        return [json.loads(line) for line in response if line.strip()]
+
+
+def reachable(url: str) -> dict | None:
+    try:
+        return get_json(f"{url}/api/status", timeout=3)
+    except (URLError, OSError, ValueError):
+        return None
+
+
+# ---- tunnel -------------------------------------------------------------------------
+def tunnel_socket() -> str:
+    return f"{CONFIG_DIR}/tunnel.sock"
+
+
+def tunnel_running(config: dict) -> bool:
+    return subprocess.run([SSH, "-S", tunnel_socket(), "-O", "check", target(config)],
+                          capture_output=True, check=False).returncode == 0
+
+
+def tunnel_up(config: dict) -> None:
+    """Map Garden and both model servers on the Jetson's loopback to ports on this Mac.
+
+    Requests through it arrive on the Jetson as local ones, so the dashboard's control
+    buttons work, and the model servers stay closed to the rest of the Wi-Fi.
+    """
+    if tunnel_running(config):
+        return
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    forwards: list[str] = []
+    for name, local in TUNNEL.items():
+        forwards += ["-L", f"127.0.0.1:{local}:127.0.0.1:{TUNNEL_REMOTE[name]}"]
+    argv = [SSH, "-fN", "-M", "-S", tunnel_socket(), "-o", "ExitOnForwardFailure=yes",
+            "-o", "ServerAliveInterval=30", *forwards, target(config)]
+    if subprocess.run(argv, check=False).returncode != 0:
+        raise Fail("Could not open the SSH tunnel. Is another program using ports "
+                   + ", ".join(map(str, TUNNEL.values())) + "?")
+
+
+def tunnel_down(config: dict) -> None:
+    subprocess.run([SSH, "-S", tunnel_socket(), "-O", "exit", target(config)],
+                   capture_output=True, check=False)
+
+
+def control(config: dict, action: str, body: dict | None = None, timeout: float = 90) -> dict:
+    """A dashboard button. Garden accepts these from itself only, hence the tunnel."""
+    tunnel_up(config)
+    return post_json(f"http://127.0.0.1:{TUNNEL['garden']}/api/control/{action}", body, timeout=timeout)
+
+
+# ---- commands: connection -----------------------------------------------------------
+def cmd_connect(args: argparse.Namespace) -> int:
+    config = load()
+    config["ssh"] = args.target
+    if args.port:
+        config["port"] = args.port
+    if args.dir:
+        config["remote_dir"] = args.dir
+    resolved = subprocess.run([SSH, "-G", args.target], capture_output=True, text=True, check=False)
+    names = [line.split(None, 1)[1] for line in resolved.stdout.splitlines() if line.startswith("hostname ")]
+    config["host"] = args.host or (names[0] if names else args.target.rsplit("@", 1)[-1])
+    save(config)
+    say(f"Jetson: {config['ssh']}  (Garden at http://{config['host']}:{config['port']})")
+
+    probe = (f"uname -sm; hostname; test -d {shlex.quote(config['remote_dir'])}/garden && echo checkout; "
+             f"test -x {REMOTE_DATA}/llama.cpp/build/bin/llama-server && echo llama; "
+             f"test -x {REMOTE_DATA}/whisper.cpp/build/bin/whisper-server && echo whisper; true")
+    result = subprocess.run(ssh_base(["-o", "BatchMode=yes", "-o", "ConnectTimeout=6"]) + [args.target, probe],
+                            capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        mark(False, "SSH without a password: " + (result.stderr.strip().splitlines() or ["no answer"])[-1])
+        say("\n  Give this Mac a key on the Jetson once, then run connect again:")
+        if not list(Path("~/.ssh").expanduser().glob("id_*.pub")):
+            say("    ssh-keygen -t ed25519")
+        say(f"    ssh-copy-id {args.target}")
+        return 1
+    lines = result.stdout.split("\n")
+    mark(True, f"SSH: {lines[1] if len(lines) > 1 else '?'} ({lines[0]})")
+    mark("checkout" in lines or None, f"Bloom checkout in ~/{config['remote_dir']}" if "checkout" in lines
+         else "Bloom is not on the Jetson yet")
+    built = "llama" in lines and "whisper" in lines
+    mark(built or None, "llama.cpp and whisper.cpp are built" if built else "model servers are not built yet")
+    status = reachable(garden_url(config))
+    mark(bool(status) or None, "Garden is running" if status else "Garden is not running")
+    if not built:
+        say("\n  Next: mac/bloom install")
+    elif not status:
+        say("\n  Next: mac/bloom start")
+    return 0
+
+
+def lan_prefix() -> str:
+    probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        probe.connect(("10.255.255.255", 1))
+        return probe.getsockname()[0].rsplit(".", 1)[0]
+    finally:
+        probe.close()
+
+
+def probe_host(address: str) -> dict | None:
+    found: dict = {"address": address}
+    try:
+        with socket.create_connection((address, 22), timeout=0.6) as connection:
+            connection.settimeout(1.5)
+            found["ssh"] = connection.recv(120).decode(errors="replace").strip()
+    except OSError:
+        pass
+    try:
+        hello = get_json(f"http://{address}:8765/api/hello", timeout=1.0)
+        if hello.get("name") == "bloom-garden":
+            found["garden"] = hello
+    except (URLError, OSError, ValueError):
+        pass
+    return found if len(found) > 1 else None
+
+
+def cmd_find(_args: argparse.Namespace) -> int:
+    prefix = lan_prefix()
+    say(f"Looking on {prefix}.0/24 for SSH (port 22) and a Garden (port 8765) ...")
+    with concurrent.futures.ThreadPoolExecutor(64) as pool:
+        found = [f for f in pool.map(probe_host, [f"{prefix}.{n}" for n in range(1, 255)]) if f]
+    for host in found:
+        garden = host.get("garden")
+        say(f"  {host['address']:<16}"
+            + (f"  Garden {garden['version']}" + ("" if garden["ready"] else " (loading)") if garden else "")
+            + (f"  {host['ssh']}" if "ssh" in host else ""))
+    if not found:
+        say("  Nothing answered. On the Jetson: sudo apt install -y openssh-server, and check both are on this Wi-Fi.")
+        return 1
+    say("\nA Jetson answers with an Ubuntu OpenSSH banner. Then: mac/bloom connect <user>@<address>")
+    return 0
+
+
+def cmd_tunnel(args: argparse.Namespace) -> int:
+    config = load()
+    if args.action == "down":
+        tunnel_down(config)
+        say("Tunnel closed.")
+    elif args.action == "up":
+        tunnel_up(config)
+        for name, port in TUNNEL.items():
+            say(f"  127.0.0.1:{port} -> Jetson {name} (127.0.0.1:{TUNNEL_REMOTE[name]})")
+    else:
+        say("Tunnel is open." if tunnel_running(config) else "Tunnel is closed.")
+    return 0
+
+
+# ---- commands: Garden on the Jetson ---------------------------------------------------
+def rsync_checkout(config: dict) -> None:
+    excludes: list[str] = []
+    for pattern in DEPLOY_EXCLUDES:
+        excludes += ["--exclude", pattern]
+    shell = " ".join(shlex.quote(part) for part in ssh_base())
+    destination = f"{target(config)}:{config['remote_dir']}/"
+    say(f"Copying {REPO} to {destination}")
+    # Excluded names are also protected from --delete, so a .git or a firmware build
+    # that already exists on the Jetson stays.
+    result = subprocess.run(["rsync", "-az", "--delete", *excludes, "-e", shell, f"{REPO}/", destination], check=False)
+    if result.returncode != 0:
+        raise Fail("rsync failed; nothing was restarted.")
+
+
+def start_script(config: dict) -> str:
+    return f"{shlex.quote(config['remote_dir'])}/garden/launcher/start.sh"
+
+
+def stop_garden(config: dict) -> None:
+    port = int(config["port"])
+    remote(config, f"{start_script(config)} --stop; for i in $(seq 40); do "
+                   f"curl -s -o /dev/null http://127.0.0.1:{port}/api/status || break; sleep 0.5; done")
+
+
+def start_garden(config: dict) -> None:
+    remote(config, f"{start_script(config)} --background")
+
+
+def wait_ready(config: dict, seconds: int) -> bool:
+    """Loading the model on the Jetson takes about half a minute."""
+    url, deadline, shown = garden_url(config), time.time() + seconds, ""
+    while time.time() < deadline:
+        status = reachable(url)
+        if status:
+            services = status["services"]
+            line = f"llm {services['llm']['state']}, stt {services['stt']['state']}"
+            if line != shown:
+                say(f"  {line}")
+                shown = line
+            if status["ready"]:
+                return True
+            if "crashed" in line or "missing" in line:
+                return False
+        time.sleep(2)
+    return False
+
+
+def cmd_deploy(args: argparse.Namespace) -> int:
+    config = load()
+    rsync_checkout(config)
+    if args.no_restart:
+        return 0
+    say("Restarting Garden")
+    stop_garden(config)
+    start_garden(config)
+    ok = wait_ready(config, 180)
+    say("Garden is ready." if ok else "Garden did not become ready. See: mac/bloom status, mac/bloom logs")
+    return 0 if ok else 1
+
+
+def cmd_install(args: argparse.Namespace) -> int:
+    config = load()
+    rsync_checkout(config)
+    options = list(args.options)
+    if not args.flash_on_jetson and "--skip-flash" not in options:
+        options.append("--skip-flash")      # flash from the Mac: mac/bloom fw flash
+    say("Running the installer on the Jetson. It asks for the Jetson password once (sudo).")
+    command = f"{shlex.quote(config['remote_dir'])}/garden/install.sh " + " ".join(map(shlex.quote, options))
+    code = remote(config, command, tty=True, check=False).returncode
+    if code != 0:
+        say(f"The installer stopped ({code}). It is safe to run again: mac/bloom install")
+        return code
+    return 0 if wait_ready(config, 180) else 1
+
+
+def cmd_start(_args: argparse.Namespace) -> int:
+    config = load()
+    start_garden(config)
+    ok = wait_ready(config, 180)
+    say("Garden is ready." if ok else "Garden did not become ready. See: mac/bloom logs")
+    return 0 if ok else 1
+
+
+def cmd_stop(_args: argparse.Namespace) -> int:
+    stop_garden(load())
+    say("Garden stopped; the GPU memory is free.")
+    return 0
+
+
+def cmd_restart(args: argparse.Namespace) -> int:
+    config = load()
+    if args.models:
+        control(config, "restart-models")
+        say("Model servers restarting.")
+        return 0 if wait_ready(config, 180) else 1
+    stop_garden(config)
+    return cmd_start(args)
+
+
+def age(seconds: float) -> str:
+    seconds = int(seconds)
+    if seconds < 90:
+        return f"{seconds} s"
+    return f"{seconds // 60} min" if seconds < 5400 else f"{seconds // 3600} h"
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    config = load()
+    url = garden_url(config, args)
+    status = reachable(url)
+    if status is None:
+        say(f"No Garden answers at {url}.")
+        if config["ssh"] and not getattr(args, "url", None):
+            say("  Start it: mac/bloom start    Never installed: mac/bloom install")
+        return 1
+    if args.json:
+        say(json.dumps(status, indent=2))
+        return 0
+    services = status["services"]
+    say(f"Garden {status['version']} on {status['hostname']} ({url}), up {age(status['uptime_s'])}, "
+        + ("ready" if status["ready"] else "NOT ready") + (", mock mode" if services.get("mock") else ""))
+    for name in ("llm", "stt", "discovery"):
+        say(f"  {name:<10}{services[name]['state']:<9}{services[name].get('detail', '')}")
+    say("Ponds")
+    for pond in status["ponds"] or []:
+        say(f"  {pond['id']:<14}{pond['address']:<16}firmware {pond['version'] or '?':<8}seen {age(pond['age_s'])} ago")
+    if not status["ponds"]:
+        say("  none has said hello since Garden started")
+    firmware = status["firmware"]
+    say("Firmware Garden holds: " + (
+        f"{firmware['version']} ({firmware['sha256'][:8]}), {firmware['size'] / 1e6:.1f} MB, "
+        f"auto-install {'on' if firmware['auto_install'] else 'off'}" if firmware else "none"))
+    recorded = status.get("recorded")
+    if recorded:
+        say(f"Model: {status.get('provider', '?')}. Recorded for training: {recorded['calls']} calls, "
+            f"{recorded['flags']} flagged as strange" + ("" if recorded["enabled"] else " (recording is off)"))
+    for session in status.get("sessions") or []:
+        say(f"Open session: {json.dumps(session, ensure_ascii=False)}")
+    if status["turns"]:
+        turn = status["turns"][0]
+        timing = turn.get("timing") or {}
+        say(f"Last turn, {age(time.time() - turn['time'])} ago on {turn['device']}"
+            + (f" (speech to text {timing.get('stt_ms')} ms, first word {timing.get('first_word_ms')} ms, "
+               f"whole answer {timing.get('total_ms')} ms)" if timing else ""))
+        say(f"  heard: {turn['transcript']}")
+        say(f"  shown: {turn['reply'] or turn['error']}")
+    return 0
+
+
+def cmd_logs(args: argparse.Namespace) -> int:
+    config = load()
+    if args.what in ("llm", "stt"):
+        status = reachable(garden_url(config))
+        if status is None:
+            raise Fail("Garden is not running, so it has no model log to show.")
+        say("\n".join(status["services"][args.what].get("log") or ["(empty)"]))
+        return 0
+    flags = f"-n {int(args.lines)}" + (" -f" if args.follow else "")
+    try:
+        return remote(config, f"tail {flags} {REMOTE_DATA}/logs/garden.log", tty=args.follow, check=False).returncode
+    except KeyboardInterrupt:
+        return 0
+
+
+def cmd_open(args: argparse.Namespace) -> int:
+    config = load()
+    tunnel_up(config)
+    url = f"http://127.0.0.1:{TUNNEL['garden']}/{args.page.lstrip('/')}"
+    say(f"{url}  (through the SSH tunnel; close it with: mac/bloom tunnel down)")
+    webbrowser.open(url)
+    return 0
+
+
+SET_SCRIPT = """
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1]); keys = sys.argv[2].split('.')
+data = json.loads(path.read_text()) if path.is_file() else {}
+node = data
+for key in keys[:-1]:
+    node = node.setdefault(key, {})
+if sys.argv[3] == 'unset':
+    node.pop(keys[-1], None)
+else:
+    node[keys[-1]] = json.loads(sys.argv[4])
+path.parent.mkdir(parents=True, exist_ok=True)
+path.write_text(json.dumps(data, indent=2) + chr(10)); path.chmod(0o600)
+"""
+
+
+def remote_settings(config: dict) -> dict:
+    text = remote_text(config, f"cat {REMOTE_CONFIG} 2>/dev/null || echo '{{}}'")
+    return json.loads(text or "{}")
+
+
+def cmd_config(args: argparse.Namespace) -> int:
+    config = load()
+    if args.key is None:
+        settings = remote_settings(config)
+        if settings.get("upload_token"):
+            settings["upload_token"] = "(set)"
+        if (settings.get("gemini") or {}).get("api_key"):
+            settings["gemini"]["api_key"] = "(set)"
+        say(json.dumps(settings, indent=2, ensure_ascii=False))
+        say("\nOnly changed keys are stored; defaults are in garden/bloom_garden/config.py.")
+        return 0
+    if args.unset:
+        remote_python(config, SET_SCRIPT, REMOTE_CONFIG, args.key, "unset")
+    elif args.value is None:
+        if args.key in ("gemini.api_key", "upload_token"):
+            raise Fail("That is a secret; it is not printed.")
+        node: object = remote_settings(config)
+        for key in args.key.split("."):
+            node = node.get(key) if isinstance(node, dict) else None
+        say("(default)" if node is None else json.dumps(node, ensure_ascii=False))
+        return 0
+    elif args.key in ("gemini.api_key", "upload_token"):
+        raise Fail("Secrets are not typed on the command line (they stay in the shell history). Use: mac/bloom key")
+    else:
+        try:
+            value = json.loads(args.value)
+        except ValueError:
+            value = args.value                  # a bare word is a string
+        remote_python(config, SET_SCRIPT, REMOTE_CONFIG, args.key, "set", json.dumps(value))
+    say(f"Saved in ~/{REMOTE_CONFIG} on the Jetson. It applies after: mac/bloom restart")
+    return 0
+
+
+# The key arrives on standard input, so it is in no command line and no shell history.
+KEY_SCRIPT = """
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1]); key = sys.stdin.read().strip()
+data = json.loads(path.read_text()) if path.is_file() else {}
+if sys.argv[2] == 'remove':
+    data.get('gemini', {}).pop('api_key', None)
+    data.setdefault('llm', {})['provider'] = 'local'
+else:
+    data.setdefault('gemini', {})['api_key'] = key
+    data.setdefault('llm', {})['provider'] = 'gemini'
+path.parent.mkdir(parents=True, exist_ok=True)
+path.write_text(json.dumps(data, indent=2) + chr(10)); path.chmod(0o600)
+"""
+
+
+def apply_restart(config: dict) -> bool:
+    """Garden reads its settings at start. Restart it if it is running."""
+    if reachable(garden_url(config)) is None:
+        say("Garden is not running; the change applies when it starts (mac/bloom start).")
+        return True
+    say("Restarting Garden")
+    stop_garden(config)
+    start_garden(config)
+    return wait_ready(config, 180)
+
+
+def store_key(config: dict) -> bool:
+    key = getpass.getpass("Paste the Gemini API key and press Enter (it is not shown): ").strip()
+    if not key:
+        say("Nothing pasted; nothing changed.")
+        return False
+    if len(key) < 20 or any(c.isspace() for c in key):
+        raise Fail("That does not look like an API key (too short, or it has spaces). Nothing changed.")
+    remote_python(config, KEY_SCRIPT, REMOTE_CONFIG, "set", stdin=key.encode())
+    say(f"Stored on the Jetson in ~/{REMOTE_CONFIG} (readable by its user only). Not kept on this Mac.")
+    say("Garden now asks Gemini: what is said leaves the home network, as text. Speech to text stays on the Jetson.")
+    return True
+
+
+def cmd_key(args: argparse.Namespace) -> int:
+    config = load()
+    if args.remove:
+        remote_python(config, KEY_SCRIPT, REMOTE_CONFIG, "remove", stdin=b"")
+        say("Key removed from the Jetson; Garden goes back to its local model.")
+    elif not store_key(config):
+        return 1
+    return 0 if apply_restart(config) else 1
+
+
+def cmd_model(args: argparse.Namespace) -> int:
+    config = load()
+    settings = remote_settings(config)
+    if args.which is None:
+        which = (settings.get("llm") or {}).get("provider", "local")
+        name = (settings.get("gemini") or {}).get("model", "the default Gemini model") if which == "gemini" else "llama-server on the Jetson"
+        say(f"{which}: {name}")
+        return 0
+    if args.which == "gemini" and not (settings.get("gemini") or {}).get("api_key"):
+        raise Fail("No Gemini key on the Jetson yet. Run: mac/bloom key")
+    remote_python(config, SET_SCRIPT, REMOTE_CONFIG, "llm.provider", "set", json.dumps(args.which))
+    if args.name:
+        if args.which != "gemini":
+            raise Fail("A model name only applies to gemini. The local model file is set with: mac/bloom config llm.model <path>")
+        remote_python(config, SET_SCRIPT, REMOTE_CONFIG, "gemini.model", "set", json.dumps(args.name))
+    return 0 if apply_restart(config) else 1
+
+
+def cmd_control(args: argparse.Namespace) -> int:
+    body = {"id": args.argument} if args.action == "delete-branch" else None
+    say(json.dumps(control(load(), args.action, body), indent=2, ensure_ascii=False))
+    return 0
+
+
+def cmd_backup(_args: argparse.Namespace) -> int:
+    config = load()
+    folder = MAC_DATA / "backups"
+    stamp, saved = time.strftime("%Y%m%d-%H%M%S"), 0
+    for name, what in (("tree.json", "the tree (finished sessions)"), ("calls.jsonl", "the model calls (training material)")):
+        data = remote(config, f"cat {REMOTE_DATA}/{name}", capture=True, check=False)
+        if data.returncode != 0 or not data.stdout.strip():
+            say(f"The Jetson has no {name} yet.")
+            continue
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"{Path(name).stem}-{stamp}{Path(name).suffix}"
+        path.write_bytes(data.stdout)
+        path.chmod(0o600)
+        saved += 1
+        say(f"{what}: {path}  ({len(data.stdout) / 1000:.0f} kB)")
+    if saved:
+        say("These are the person's own words, in plain text.")
+    return 0 if saved else 1
+
+
+# ---- commands: the Pond protocol ----------------------------------------------------
+def speech_pcm(text: str) -> bytes | None:
+    """The Mac's own voice as 16 kHz mono PCM, the format a Pond sends."""
+    if shutil.which("say") is None:
+        return None
+    with tempfile.TemporaryDirectory(prefix="bloom-check-") as folder:
+        path = Path(folder) / "speech.wav"
+        made = subprocess.run(["say", "-o", str(path), "--data-format=LEI16@16000", text],
+                              capture_output=True, check=False)
+        if made.returncode != 0 or not path.is_file():
+            return None
+        with wave.open(str(path)) as audio:
+            return audio.readframes(audio.getnframes())
+
+
+def last(stream: list[dict]) -> dict:
+    return stream[-1] if stream else {"type": "error", "message": "empty answer"}
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    """Do what a Pond does, in order, and say where it breaks."""
+    config = load()
+    url = garden_url(config, args)
+    device = {"X-Bloom-Device": CHECK_DEVICE, "X-Bloom-Version": "check"}
+    ok = True
+    say(f"Garden at {url}")
+    try:
+        # No device header here: a hello with one would claim a session that is
+        # waiting for the real Pond.
+        hello = get_json(f"{url}/api/hello")
+    except (URLError, OSError, ValueError) as error:
+        mark(False, f"does not answer: {error}")
+        say("  Start it: mac/bloom start")
+        return 1
+    mark(True, f"answers: Garden {hello['version']}, protocol {hello['protocol']}, {hello['wpm']} wpm")
+    if not mark(hello["ready"], "models are loaded" if hello["ready"] else "models are not loaded (mac/bloom status)"):
+        return 1
+    status = get_json(f"{url}/api/status")
+    mock = bool(status["services"].get("mock"))
+    if mock:
+        mark(None, "mock mode: answers are canned, timings mean nothing")
+    discovery = status["services"]["discovery"]
+    mark(discovery["state"] == "ready" or None, f"discovery: {discovery['detail']}")
+
+    say("Free turn, by voice (microphone path: PCM -> whisper -> model -> word stream)")
+    pcm = None if args.no_voice else speech_pcm(CHECK_SPEECH)
+    if pcm is None:
+        mark(None, "skipped")
+    else:
+        stream = events(f"{url}/api/turn", pcm, device)
+        heard = next((e["text"] for e in stream if e["type"] == "transcript"), "")
+        end = last(stream)
+        if end["type"] == "done":
+            timing = end["timing"]
+            mark(True, f"heard: {heard}")
+            mark(True, f"shown: {end['text']}")
+            mark(True, f"speech to text {timing.get('stt_ms')} ms, first word after {timing.get('first_word_ms')} ms, "
+                       f"whole answer {timing.get('total_ms')} ms for {len(pcm) / 32000:.1f} s of audio")
+        else:
+            ok = mark(False, f"turn failed: {end.get('message')}")
+
+    say("Session (start -> speak -> choose a phrase -> first question), then cancelled so nothing is saved")
+    try:
+        started = post_json(f"{url}/api/session/start", {"branch": None}, device)
+        mark(True, f"opening: {started['session']['prompt']}")
+        began = time.time()
+        stream = events(f"{url}/api/text", json.dumps({"text": CHECK_SPEECH}).encode(), device)
+        end = last(stream)
+        keywords = (end.get("session") or {}).get("keywords") or []
+        if end["type"] != "done" or not keywords:
+            raise Fail(end.get("message") or "no phrases came back")
+        foreign = [k for k in keywords if k.lower() not in CHECK_SPEECH.lower()]
+        mark(not foreign, f"phrases in {time.time() - began:.1f} s: {keywords}"
+             + (f"  NOT the person's words: {foreign}" if foreign else ""))
+        ok = ok and not foreign
+        began = time.time()
+        stream = events(f"{url}/api/session/focus", json.dumps({"keyword": keywords[0]}).encode(), device)
+        end = last(stream)
+        if end["type"] != "done":
+            raise Fail(end.get("message") or "no question came back")
+        mark(True, f"question in {time.time() - began:.1f} s: {end['text']}")
+        first_person = any(w in f" {end['text'].lower()} " for w in (" i ", " my ", " me ", " i'm ", " i've "))
+        ok = mark(first_person and end["text"].rstrip().endswith("?"), "it is one question in the first person") and ok
+    except (Fail, URLError, OSError, ValueError, KeyError) as error:
+        ok = mark(False, f"session failed: {error}")
+    finally:
+        try:
+            post_json(f"{url}/api/session/cancel", {}, device)
+        except (Fail, URLError, OSError):
+            pass
+
+    say("Ponds")
+    offer = hello.get("firmware")
+    ponds = [p for p in status["ponds"] if p["age_s"] < 120 and not p["id"].startswith(("web-", "check-"))]
+    if not ponds:
+        mark(None, "no Pond has said hello in the last two minutes")
+    for pond in ponds:
+        try:
+            info = get_json(f"http://{pond['address']}/api/info", timeout=4)
+            current = offer is not None and info.get("sha256") == offer["sha256"]
+            mark(True, f"{info['id']} at {pond['address']}: firmware {info['version']}, "
+                 + ("same build as Garden holds" if current else
+                    "Garden holds a different build (mac/bloom push)" if offer else "Garden holds no firmware"))
+        except (URLError, OSError, ValueError, KeyError):
+            mark(None, f"{pond['id']} at {pond['address']} says hello but did not answer this Mac on port 80")
+    say("\nThe pipeline works." if ok else "\nSomething is broken; see FAIL above.")
+    return 0 if ok else 1
+
+
+def cmd_ponds(args: argparse.Namespace) -> int:
+    status = reachable(garden_url(load(), args))
+    if status is None:
+        raise Fail("Garden does not answer.")
+    for pond in status["ponds"]:
+        say(f"{pond['id']:<14}{pond['address']:<16}firmware {pond['version'] or '?':<8}seen {age(pond['age_s'])} ago")
+    if not status["ponds"]:
+        say("No Pond has said hello since Garden started.")
+    return 0
+
+
+def cmd_push(_args: argparse.Namespace) -> int:
+    result = control(load(), "push-firmware")
+    say(f"Firmware {result['version']}:")
+    for pond, outcome in result["ponds"].items():
+        say(f"  {pond}: {outcome}")
+    if not result["ponds"]:
+        say("  no Pond has said hello in the last two minutes")
+    return 0
+
+
+# ---- commands: firmware -------------------------------------------------------------
+FIRMWARE = REPO / "pond/firmware"
+
+
+def mac_venv() -> Path:
+    """esptool and the NVS tool, in their own environment (a few MB)."""
+    python = MAC_DATA / "venv/bin/python"
+    if not python.is_file():
+        say(f"Creating {python.parents[1]} with esptool (once)")
+        subprocess.run([sys.executable, "-m", "venv", str(python.parents[1])], check=True)
+        subprocess.run([str(python), "-m", "pip", "install", "--quiet", "esptool", "esp-idf-nvs-partition-gen"], check=True)
+    return python
+
+
+def cmd_fw(args: argparse.Namespace) -> int:
+    config = load()
+    image = FIRMWARE / "build/bloom-pond.bin"
+    if args.action == "build":
+        export = Path(os.environ.get("IDF_PATH", "~/esp/esp-idf")).expanduser() / "export.sh"
+        if shutil.which("idf.py"):
+            command = ["bash", "-c", f"idf.py build && cd build && {MERGE}"]
+        elif export.is_file():
+            command = ["bash", "-c", f". {shlex.quote(str(export))} >/dev/null && idf.py build && cd build && {MERGE}"]
+        elif shutil.which("docker"):
+            say(f"No ESP-IDF on this Mac; building in Docker ({IDF_IMAGE}, a download of several GB the first time).")
+            command = ["docker", "run", "--rm", "-v", f"{FIRMWARE}:/project", "-w", "/project", IDF_IMAGE,
+                       "bash", "-c", f"git config --global --add safe.directory '*' && idf.py build && cd build && {MERGE}"]
+        else:
+            raise Fail("Building needs ESP-IDF 5.5 (idf.py) or Docker on this Mac.")
+        code = subprocess.run(command, cwd=FIRMWARE, check=False).returncode
+        if code == 0:
+            say(f"Built {image}\nSend it to the Ponds over Wi-Fi: mac/bloom fw publish")
+        return code
+    if args.action == "publish":
+        if not image.is_file():
+            raise Fail(f"No build at {image}. Run: mac/bloom fw build")
+        token = remote_settings(config).get("upload_token", "")
+        if not token:
+            raise Fail("Garden has no upload token yet; start it once: mac/bloom start")
+        headers = {"X-Bloom-Token": token, "Content-Type": "application/octet-stream"}
+        if not args.no_push:
+            headers["X-Bloom-Push"] = "1"
+        try:
+            with http(f"{garden_url(config)}/api/firmware", image.read_bytes(), headers, 60) as response:
+                saved = json.load(response)
+        except HTTPError as error:
+            raise Fail(f"Garden refused the image: {error.read().decode(errors='replace')}") from None
+        say(f"Garden now holds {saved['version']} ({saved['sha256'][:8]}), {saved['size'] / 1e6:.1f} MB")
+        for pond, outcome in (saved.get("pushed") or {}).items():
+            say(f"  {pond}: {outcome}")
+        if not args.no_push and not saved.get("pushed"):
+            say("  No Pond was listening; it will be offered at the next push: mac/bloom push")
+        return 0
+    python = mac_venv()
+    if args.action == "flash":
+        extra = list(args.options)
+        if args.garden and "--garden" not in extra:
+            extra += ["--garden", f"{config['host']}:{config['port']}" if args.garden == "jetson" else args.garden]
+        return subprocess.run([str(python), str(REPO / "garden/flash_pond.py"), *extra], check=False,
+                              env={**os.environ, "BLOOM_DATA_DIR": str(MAC_DATA)}).returncode
+    ports = sorted(Path("/dev").glob("cu.usbmodem*"))
+    if not ports:
+        raise Fail("No Pond on USB. Plug it in with a data cable.")
+    say(f"{ports[0]} at 115200 baud. Leave with Ctrl-].")
+    return subprocess.run([str(python), "-m", "serial.tools.miniterm", "--raw", str(ports[0]), "115200"],
+                          check=False).returncode
+
+
+# ---- commands: Garden on the Mac ----------------------------------------------------
+def cmd_local(args: argparse.Namespace) -> int:
+    """Garden's Python on this Mac, for working on screens; both models stay on the Jetson."""
+    config = load()
+    tunnel_up(config)
+    settings_path = CONFIG_DIR / "garden-mac.json"
+    if not settings_path.is_file():
+        settings_path.write_text(json.dumps({
+            "data_dir": str(MAC_DATA),
+            "llm": {"url": f"http://127.0.0.1:{TUNNEL['llm']}"},
+            "stt": {"url": f"http://127.0.0.1:{TUNNEL['stt']}"},
+        }, indent=2) + "\n")
+    for name in ("llm", "stt"):
+        try:
+            http(f"http://127.0.0.1:{TUNNEL[name]}/health", timeout=3).close()
+        except (URLError, OSError):
+            say(f"Warning: the Jetson's {name} server does not answer. Start Garden there: mac/bloom start")
+    host = "0.0.0.0" if args.lan else "127.0.0.1"  # noqa: S104 - asked for with --lan
+    say(f"Garden on this Mac: http://127.0.0.1:{args.port}/  (models on {config['ssh']}, tree in {MAC_DATA})")
+    if args.lan:
+        say("A Pond can use it: Pond Settings -> Garden address -> this Mac's address and port.")
+    os.chdir(REPO / "garden")
+    os.environ["BLOOM_CONFIG"] = str(settings_path)
+    os.execvp(sys.executable, [sys.executable, "-m", "bloom_garden", "--host", host, "--port", str(args.port)])  # noqa: S606
+    return 0
+
+
+# ---- commands: first time -----------------------------------------------------------
+def ask(question: str, default: str = "") -> str:
+    answer = input(f"{question} " + (f"[{default}] " if default else "")).strip()
+    return answer or default
+
+
+def yes(question: str) -> bool:
+    return ask(f"{question} (y/n)", "y").lower().startswith("y")
+
+
+def cmd_setup(_args: argparse.Namespace) -> int:
+    """Every first-time step in order. Safe to run again: finished steps are skipped."""
+    say("Bloom setup. The Jetson must be on, on this Wi-Fi, with SSH enabled")
+    say("(on the Jetson, once: sudo apt install -y openssh-server).\n")
+    config = load()
+
+    say("1. The Jetson")
+    if not config["ssh"] or not yes(f"Use {config['ssh']}?"):
+        cmd_find(argparse.Namespace())
+        chosen = ask("\nJetson login, as user@address:")
+        if "@" not in chosen:
+            raise Fail("That needs the form user@address, for example chanwoo@192.168.45.31.")
+        config["ssh"] = chosen
+    connect = argparse.Namespace(target=config["ssh"], host=None, port=None, dir=None)
+    if cmd_connect(connect) != 0:
+        say("\nThis Mac has no key on the Jetson yet.")
+        if not yes("Create one (if needed) and copy it there now? The Jetson password is asked once"):
+            return 1
+        if not list(Path("~/.ssh").expanduser().glob("id_*.pub")):
+            subprocess.run(["ssh-keygen", "-t", "ed25519", "-N", "", "-f", str(Path("~/.ssh/id_ed25519").expanduser())], check=True)
+        subprocess.run(["ssh-copy-id", config["ssh"]], check=False)
+        if cmd_connect(connect) != 0:
+            raise Fail("SSH still does not work. Check the user name and address, then run setup again.")
+    config = load()
+
+    say("\n2. Garden and the models on the Jetson")
+    built = remote_text(config, f"test -x {REMOTE_DATA}/whisper.cpp/build/bin/whisper-server && echo yes; true") == "yes"
+    if built:
+        say("  Already installed. Copying this version of Bloom over it.")
+        rsync_checkout(config)
+        stop_garden(config)
+        start_garden(config)
+    elif yes("Install now? It takes 30 to 60 minutes, almost all of it compiling and downloading"):
+        if cmd_install(argparse.Namespace(options=[], flash_on_jetson=False)) != 0:
+            return 1
+    else:
+        return 1
+
+    say("\n3. Language model")
+    settings = remote_settings(config)
+    if (settings.get("gemini") or {}).get("api_key"):
+        say(f"  A Gemini key is already on the Jetson (model: {(settings.get('llm') or {}).get('provider', 'local')}).")
+    elif yes("Use Gemini for now (development)? Otherwise the local model on the Jetson answers"):
+        if store_key(config):
+            stop_garden(config)
+            start_garden(config)
+    wait_ready(config, 240)
+
+    say("\n4. The Pond")
+    if sorted(Path("/dev").glob("cu.usbmodem*")) and yes("A USB device is plugged into this Mac. Flash it as a Pond?"):
+        cmd_fw(argparse.Namespace(action="flash", options=[], garden=None, no_push=False))
+    else:
+        say("  Skipped. Later, with the Pond on a USB-C data cable: mac/bloom fw flash")
+
+    say("\n5. Check")
+    return cmd_check(argparse.Namespace(url=None, no_voice=False))
+
+
+# ---- entry --------------------------------------------------------------------------
+def parser() -> argparse.ArgumentParser:
+    top = argparse.ArgumentParser(prog="bloom", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = top.add_subparsers(dest="command", metavar="command")
+
+    def add(name: str, function, text: str) -> argparse.ArgumentParser:
+        command = sub.add_parser(name, help=text, description=text)
+        command.set_defaults(function=function)
+        return command
+
+    def with_url(command: argparse.ArgumentParser) -> argparse.ArgumentParser:
+        command.add_argument("--url", help="another Garden, for example http://127.0.0.1:8765")
+        return command
+
+    c = add("connect", cmd_connect, "remember the Jetson and test SSH")
+    c.add_argument("target", help="user@address, or a Host from ~/.ssh/config")
+    c.add_argument("--host", help="address for HTTP, when it differs from the SSH one")
+    c.add_argument("--port", type=int, help="Garden's port (8765)")
+    c.add_argument("--dir", help="checkout on the Jetson, relative to its home (cb-2)")
+    add("find", cmd_find, "look for the Jetson on this Wi-Fi")
+    c = add("install", cmd_install, "copy this checkout to the Jetson and run garden/install.sh there")
+    c.add_argument("--flash-on-jetson", action="store_true", help="let the installer flash a Pond plugged into the Jetson")
+    c.add_argument("options", nargs="*", help="passed to install.sh, for example --skip-models, --autostart")
+    c = add("deploy", cmd_deploy, "copy this checkout to the Jetson and restart Garden")
+    c.add_argument("--no-restart", action="store_true")
+    add("start", cmd_start, "start Garden and its models on the Jetson")
+    add("stop", cmd_stop, "stop Garden and free the GPU memory")
+    c = add("restart", cmd_restart, "restart Garden")
+    c.add_argument("--models", action="store_true", help="restart only the two model servers")
+    c = with_url(add("status", cmd_status, "models, Ponds, firmware, last turn"))
+    c.add_argument("--json", action="store_true")
+    c = add("logs", cmd_logs, "Garden's log on the Jetson")
+    c.add_argument("what", nargs="?", choices=["garden", "llm", "stt"], default="garden")
+    c.add_argument("-f", "--follow", action="store_true")
+    c.add_argument("-n", "--lines", default=60)
+    c = add("config", cmd_config, "read or change ~/.config/bloom/garden.json on the Jetson")
+    c.add_argument("key", nargs="?", help="for example wpm, breath_seconds, llm.temperature")
+    c.add_argument("value", nargs="?")
+    c.add_argument("--unset", action="store_true", help="go back to the default")
+    c = add("open", cmd_open, "open a Garden page on the Mac with working controls")
+    c.add_argument("page", nargs="?", default="", help="tree.html, pond.html, wordstream-lab.html (default: dashboard)")
+    c = add("tunnel", cmd_tunnel, "SSH tunnel to Garden and the model servers")
+    c.add_argument("action", nargs="?", choices=["up", "down", "status"], default="status")
+    c = add("control", cmd_control, "press a dashboard button")
+    c.add_argument("action", choices=["restart-models", "forget", "fetch-firmware", "push-firmware", "delete-branch"])
+    c.add_argument("argument", nargs="?", help="branch id, for delete-branch")
+    add("backup", cmd_backup, "copy the tree and the recorded model calls from the Jetson to this Mac")
+    c = add("key", cmd_key, "paste a Gemini API key; it is stored on the Jetson and Garden switches to Gemini")
+    c.add_argument("--remove", action="store_true", help="delete the key from the Jetson and go back to the local model")
+    c = add("model", cmd_model, "show or choose the language model Garden asks")
+    c.add_argument("which", nargs="?", choices=["gemini", "local"])
+    c.add_argument("name", nargs="?", help="Gemini model id, for example gemini-3.8-flash")
+    add("setup", cmd_setup, "first-time setup, one question at a time")
+    c = with_url(add("check", cmd_check, "walk the Pond protocol end to end and report where it breaks"))
+    c.add_argument("--no-voice", action="store_true", help="skip the spoken turn")
+    with_url(add("ponds", cmd_ponds, "Ponds that have said hello"))
+    add("push", cmd_push, "tell the Ponds to install the firmware Garden holds")
+    c = add("fw", cmd_fw, "Pond firmware: build, publish over Wi-Fi, flash over USB, serial monitor")
+    c.add_argument("action", choices=["build", "publish", "flash", "monitor"])
+    c.add_argument("--no-push", action="store_true", help="publish: store on Garden without pushing to Ponds")
+    c.add_argument("--garden", nargs="?", const="jetson",
+                   help="flash: also store Garden's address on the Pond (default value: the Jetson's)")
+    c.add_argument("options", nargs="*", help="flash: passed to garden/flash_pond.py")
+    c = add("local", cmd_local, "run Garden on this Mac with the Jetson's models")
+    c.add_argument("--port", type=int, default=8765)
+    c.add_argument("--lan", action="store_true", help="listen on the Wi-Fi so a Pond can use this Garden")
+    return top
+
+
+def main() -> int:
+    top = parser()
+    args, unknown = top.parse_known_args()
+    if getattr(args, "function", None) is None:
+        top.print_help()
+        return 2
+    if unknown:
+        if not hasattr(args, "options"):
+            top.error(f"unrecognized arguments: {' '.join(unknown)}")
+        args.options = [*args.options, *unknown]    # flags meant for install.sh / flash_pond.py
+    try:
+        return args.function(args)
+    except Fail as error:
+        print(error, file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

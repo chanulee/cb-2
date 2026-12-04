@@ -25,6 +25,9 @@ DEFAULTS: dict = {
     "history_turns": 6,
     "session_idle_minutes": 20,
     "llm": {
+        # local: llama-server on this computer. gemini: Google's API; the person's words
+        # (as text, never audio) then leave the home network. For development.
+        "provider": "local",
         "url": "http://127.0.0.1:8080",
         "server_bin": "",
         "model": "",
@@ -35,6 +38,15 @@ DEFAULTS: dict = {
         "max_tokens": 160,
         "extra_args": [],
     },
+    "gemini": {
+        "api_key": "",
+        "model": "gemini-3.8-flash",
+        "url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        # Gemini 3 cannot switch thinking off; this is the least it accepts.
+        "reasoning_effort": "minimal",
+    },
+    # Keep every model call in calls.jsonl (data_dir), for fine-tuning a local model later.
+    "record_calls": True,
     "stt": {
         "url": "http://127.0.0.1:8081",
         "server_bin": "",
