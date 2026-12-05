@@ -163,6 +163,29 @@ def stream_chat(config: dict, messages: list[dict]) -> Iterator[str]:
         raise explain(error) from None
 
 
+_GBNF_STRING = r'"\"" [^"\\\x00-\x1F]{1,240} "\""'       # one line of text: no escapes, no control characters
+
+
+def compact_grammar(schema: dict) -> str:
+    """A llama.cpp grammar for the flat schemas Bloom uses, with no whitespace between tokens.
+
+    llama-server's own schema-to-grammar allows spaces and newlines anywhere, and small models
+    then pretty-print: a third of the tokens of a question were indentation. Every token costs
+    the same 55 ms on the Jetson, so the compact form answers that much sooner (and cannot run
+    out of max_tokens in the middle of the JSON)."""
+    parts = []
+    for name, spec in schema["properties"].items():
+        if spec["type"] == "integer":
+            rule = '("100" | [1-9] [0-9] | [0-9])' if spec.get("maximum") == 100 else "[0-9]{1,6}"
+        elif spec["type"] == "array":
+            more = f'("," str){{{spec.get("minItems", 1) - 1},{spec.get("maxItems", 8) - 1}}}'
+            rule = f'"[" str {more} "]"'
+        else:
+            rule = "str"
+        parts.append(f'"\\"{name}\\":" {rule}')
+    return 'root ::= "{" ' + ' "," '.join(parts) + f' "}}"\nstr ::= {_GBNF_STRING}\n'
+
+
 def complete_json(config: dict, system: str, user: str, schema: dict, max_tokens: int) -> Iterator[str]:
     """Stream a reply that the model server constrains to the JSON schema."""
     payload = {
@@ -170,8 +193,12 @@ def complete_json(config: dict, system: str, user: str, schema: dict, max_tokens
         "temperature": config["llm"]["json_temperature"],
         "max_tokens": max_tokens,
         "stream": True,
-        "response_format": {"type": "json_schema", "json_schema": {"name": "reply", "strict": True, "schema": schema}},
     }
+    if provider(config) == "local":
+        payload["grammar"] = compact_grammar(schema)
+    else:
+        payload["response_format"] = {
+            "type": "json_schema", "json_schema": {"name": "reply", "strict": True, "schema": schema}}
     try:
         response = urlopen(chat_request(config, payload), timeout=120)  # noqa: S310 - URL chosen by owner
     except HTTPError as error:

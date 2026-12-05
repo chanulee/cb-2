@@ -83,9 +83,13 @@ Bloom is an app on top of it, and calls the same functions Jetson Server's own t
   works too: the model then unloads after quiet minutes and loads again on the next question.
 - **Ports.** Jetson Server keeps its own: 80 (Hub), 8080 (LLM, localhost only), 8765 (MCP),
   8766 (chat login). Bloom uses 8775 (Garden) and 8091 (speech to text, localhost only).
-- **Memory.** While Bloom is off it uses none. While on: Garden (a small Python process),
-  whisper-server with `base.en`, and the LLM, which is the large part (about 3 GB for Qwen3.5-4B).
+- **Memory.** While Bloom is off it uses none. While on, measured: Garden 5 to 10 MB,
+  whisper-server with `base.en` about 150 MB plus its share of the GPU, and the LLM, which is
+  the large part (2.9 GB for Qwen3.5-4B at load). Together about 3.4 GB of the 7.4 GB. With the
+  desktop running that leaves about 1 GB; headless (`llm reboot headless`) leaves 2.5 to 4 GB.
   Do not run another model on Jetson Server at the same time.
+- **Shown in the Jetson Hub.** `bloom` writes `~/.config/jetson-server/apps.d/bloom.json`, and
+  the Hub's Server list then has a line "Bloom: On / Off".
 - **Updates** work like Jetson Server's: releases are git tags named `v1.2.3` (tags named
   `pond-v1.2.3` are Pond firmware); until the first tag exists, new commits on `main` count.
   `bloom update` only fast-forwards, and stops without changing anything if files in `~/cb-2`
@@ -159,7 +163,21 @@ wordstream  ◀── one JSON line per ──── {"type":"delta","text":" Wh
 
 The model choice follows the comparison in [`garden/README.md`](garden/README.md#choosing-the-language-model):
 Qwen3.5-4B wrote the most specific questions and told a deep session from a shallow
-one. Its speed on the Jetson has not been measured yet; Gemma 4 E2B is the faster fallback.
+one. Gemma 4 E2B is the faster fallback.
+
+Measured on the Jetson (Orin Nano Super, 4096 context, 6 December 2026, 20 s of speech):
+
+| Step | Qwen3.5-4B | Gemma 4 E2B |
+| --- | --- | --- |
+| Speech to text (`base.en`, GPU) | 0.9 s | 0.9 s |
+| Phrases to choose from | 3.0 s | 1.6 s |
+| One question with its depth score | 2.2 to 3.0 s | 1.5 s |
+| Writing speed | 17 to 18 tokens/s | 24 to 29 tokens/s |
+| Reading a prompt | 320 to 480 tokens/s | 1200 to 1800 tokens/s |
+
+Every step fits inside the 8 second breath. The model writes its JSON without spaces or line
+breaks (`compact_grammar` in `pipeline.py`): pretty-printed, the phrases took 4.2 to 5.4 s on
+Qwen, and Gemma ran out of tokens before the JSON closed.
 
 ## Known limits of this first version
 
