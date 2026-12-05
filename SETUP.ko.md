@@ -2,6 +2,14 @@
 
 맥 한 대에서 전부 진행합니다. Jetson에는 모니터와 키보드를 한 번만 연결하면 됩니다.
 
+| 순서 | 어디서 | 할 일 |
+| --- | --- | --- |
+| [1](#1-jetson에서-한-번만-ssh-켜기) | **Jetson** | 한 줄 붙여 넣고, 나온 주소와 사용자 이름 적기 |
+| [2](#2-맥에서-한-줄-설치) | 맥 | 한 줄 붙여 넣고, 묻는 말에 답하기 (30~60분) |
+| [3](#3-써-보기) | 맥 | 나무 화면 열고 세션 시작 |
+
+**Jetson에서 이 문서를 보고 있다면 1번만 하면 됩니다.** 나머지는 맥에서 합니다.
+
 ## 준비물
 
 - NVIDIA Jetson Orin Nano Super (JetPack의 기본 Ubuntu가 설치된 상태, 인터넷 연결)
@@ -18,8 +26,15 @@ Jetson의 터미널에 아래 한 줄을 붙여 넣습니다. 맥이 Jetson에 �
 sudo apt update && sudo apt install -y openssh-server && hostname -I && whoami
 ```
 
-마지막에 나오는 **주소**(예: `192.168.45.31`)와 **사용자 이름**을 적어 둡니다. 이후로 Jetson은
-만질 일이 없습니다.
+마지막 두 줄이 **주소**와 **사용자 이름**입니다. 예를 들어 이렇게 나옵니다.
+
+```text
+192.168.45.31
+chanwoo
+```
+
+맥에서는 이 둘을 `chanwoo@192.168.45.31` 형태로 입력합니다. 주소가 여러 개 나오면 첫 번째
+것입니다. 이후로 Jetson은 만질 일이 없습니다. Jetson은 켜 두고 같은 Wi-Fi에 연결해 두세요.
 
 ## 2. 맥에서: 한 줄 설치
 
@@ -34,7 +49,7 @@ Bloom을 `~/cb-2`에 받고, `bloom` 명령을 추가한 뒤, 아래 다섯 가�
 | 단계 | 묻는 것 | 걸리는 시간 |
 | --- | --- | --- |
 | 1. Jetson | `사용자@주소` (1번에서 적어 둔 것). SSH 키가 없으면 만들어서 Jetson에 복사합니다. 이때 Jetson 비밀번호를 한 번 입력합니다. | 1분 |
-| 2. Garden과 모델 | 설치할지. Jetson의 sudo 비밀번호를 한 번 묻습니다. | 30~60분 (컴파일, 다운로드) |
+| 2. Garden과 모델 | 설치할지. Jetson의 sudo 비밀번호를 묻습니다. Jetson에 [Jetson Server](https://github.com/chanulee/jetson-server)가 없으면 먼저 설치합니다. 이때 짧은 메뉴와 채팅 비밀번호를 묻습니다. | 30~60분 (컴파일, 다운로드) |
 | 3. 언어 모델 | Gemini를 쓸지. 쓴다면 API 키를 붙여 넣습니다(화면에 보이지 않음). | 1분 |
 | 4. Pond | USB-C로 맥에 꽂혀 있으면 플래시할지. Wi-Fi 이름과 비밀번호를 묻습니다. | 2분 |
 | 5. 점검 | 묻지 않습니다. Pond가 하는 일을 순서대로 흉내 내 봅니다. | 1분 |
@@ -53,15 +68,30 @@ bloom open tree.html
 질문이 이상하다 싶으면 브라우저 Pond의 **Strange question**을 누릅니다. 그 질문은 표시가
 남아 나중에 모델을 학습시킬 때 빠집니다. (Pond 기기에는 이 버튼이 아직 없습니다.)
 
+## Jetson에서 직접 켜고 끄기
+
+Jetson에 SSH로 접속했거나 모니터가 연결돼 있으면 Jetson의 `bloom` 명령을 씁니다. 데스크톱이
+없는 headless 상태에서도 똑같습니다.
+
+```bash
+bloom on        # Garden, 음성 인식, LLM 켜기
+bloom off       # 모두 끄고 메모리 비우기
+bloom boot on   # Jetson이 켜질 때 Bloom도 켜기
+bloom update    # Bloom 최신 릴리스 설치
+```
+
+LLM과 Jetson 자체(전원, SSH, Hub 웹사이트)는 Jetson Server가 맡습니다. `llm status`,
+Jetson Control 앱, 또는 `http://<jetson>.local/`(Jetson Hub)에서 봅니다.
+
 ## 구조
 
 ```text
-맥 ── SSH ───────────▶ Jetson        설치, 배포, 시작/정지, 설정, API 키 전달
-맥 ── HTTP :8765 ────▶ Garden        상태, 점검, 펌웨어 올리기
+맥 ── SSH ───────────▶ Jetson        설치, 배포, 켜기/끄기(bloom on/off), 설정, API 키 전달
+맥 ── HTTP :8775 ────▶ Garden        상태, 점검, 펌웨어 올리기
 맥 ── USB-C ─────────▶ Pond          첫 플래시 (한 번)
-Pond ── HTTP :8765 ──▶ Garden        hello, 음성, 세션, 펌웨어 받기 (OTA)
+Pond ── HTTP :8775 ──▶ Garden        hello, 음성, 세션, 펌웨어 받기 (OTA)
 Garden ── 내부 ──────▶ whisper       음성 → 글자 (항상 Jetson 안에서)
-Garden ── 내부/HTTPS ▶ 언어 모델      Jetson의 llama-server, 또는 Gemini API
+Garden ── 내부/HTTPS ▶ 언어 모델      Jetson Server의 llama-server, 또는 Gemini API
 ```
 
 ## Gemini를 쓸 때 알아둘 것
@@ -89,7 +119,7 @@ Garden ── 내부/HTTPS ▶ 언어 모델      Jetson의 llama-server, 또는
 | `bloom check` | Garden과 Pond 사이 전 과정을 점검 |
 | `bloom deploy` | 맥에서 고친 코드를 Jetson에 복사하고 재시작 |
 | `bloom logs -f` | Garden 로그 |
-| `bloom stop` / `bloom start` | Garden 끄기 / 켜기 |
+| `bloom stop` / `bloom start` | Bloom 끄기 / 켜기. Jetson의 `bloom off` / `bloom on`과 같고, LLM도 함께 꺼지고 켜집니다 |
 | `bloom fw flash` | Pond 첫 플래시 (USB-C) |
 | `bloom fw build` 후 `bloom fw publish` | 펌웨어를 빌드해 Wi-Fi로 Pond에 배포 |
 
@@ -101,7 +131,7 @@ Garden ── 내부/HTTPS ▶ 언어 모델      Jetson의 llama-server, 또는
 | --- | --- |
 | Jetson 주소를 모름 | `bloom find`. Ubuntu OpenSSH로 답하는 기기가 Jetson입니다. |
 | "No Garden answers" | `bloom start`, 그래도 안 되면 `bloom logs` |
-| 모델이 "missing" | `bloom install`을 다시 실행. 끝난 단계는 건너뜁니다. |
+| 모델이 "missing" | `bloom start`로 켜고, 그래도 안 되면 `bloom install`을 다시 실행. 끝난 단계는 건너뜁니다. |
 | Gemini 오류 | `bloom status`의 마지막 턴에 API가 보낸 문장이 그대로 나옵니다. 모델 이름이 문제면 `bloom model gemini <이름>`. |
 | Pond가 "Looking for Garden..." | 공유기가 mDNS를 막는 경우입니다. `bloom fw flash --garden`으로 Jetson 주소를 Pond에 써 넣습니다. |
 | Pond가 USB에서 안 보임 | 옆면 BOOT 버튼을 누른 채 케이블을 꽂습니다. 충전 전용 케이블인지도 확인합니다. |

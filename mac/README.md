@@ -1,15 +1,16 @@
 # Running Bloom from a Mac
 
-`mac/bloom` manages the Jetson (Garden and both models) and the Pond from a Mac on the
+`mac/bloom` manages the Jetson (Garden, speech to text, and the LLM it borrows from
+[Jetson Server](https://github.com/chanulee/jetson-server)) and the Pond from a Mac on the
 same Wi-Fi. It needs the Python that is already on the Mac, plus `ssh` and `rsync`.
 Nothing model-related is installed on the Mac.
 
 ```text
 Mac  ── SSH ──────────────▶ Jetson   install, deploy, start, stop, logs, settings
-Mac  ── HTTP :8765 ───────▶ Garden   status, protocol check, firmware upload
+Mac  ── HTTP :8775 ───────▶ Garden   status, protocol check, firmware upload
 Mac  ── SSH tunnel ───────▶ Garden   dashboard buttons; model servers for `bloom local`
 Mac  ── USB-C ────────────▶ Pond     first flash, serial monitor
-Pond ── HTTP :8765 ───────▶ Garden   hello, speech, sessions, firmware download
+Pond ── HTTP :8775 ───────▶ Garden   hello, speech, sessions, firmware download
 ```
 
 ## First time
@@ -27,13 +28,15 @@ The same steps by hand, from a checkout:
 ```bash
 mac/bloom find                            # lists what answers on this Wi-Fi
 mac/bloom connect <user>@<address>        # remembers it; says how to add an SSH key
-mac/bloom install                         # copies this checkout, runs garden/install.sh (30-60 min)
+mac/bloom install                         # copies this checkout, runs garden/install.sh (30-60 min; installs Jetson Server first if needed)
 mac/bloom key                             # optional: paste a Gemini API key
 mac/bloom check                           # walks the Pond protocol end to end
 ```
 
-`install` asks for the Jetson password once, for `sudo`. It skips flashing; flash the
-Pond from the Mac instead (below).
+`install` asks for the Jetson password, for `sudo`; on a Jetson without Jetson Server it also
+runs Jetson Server's installer, which shows a short menu and asks for a chat password. It
+skips flashing; flash the Pond from the Mac instead (below). On the Jetson itself, Bloom is
+then turned on and off with `bloom on` / `bloom off` (see the main README).
 
 ## Every day
 
@@ -41,8 +44,8 @@ Pond from the Mac instead (below).
 | --- | --- |
 | `mac/bloom deploy` | copy this checkout to the Jetson and restart Garden. No commit or push needed. |
 | `mac/bloom status` | models, Ponds that said hello, firmware held, last turn with timings |
-| `mac/bloom start` / `stop` / `restart` | Garden on the Jetson. `restart --models` restarts only the model servers. |
-| `mac/bloom logs -f` | Garden's log. `logs llm` and `logs stt` show the model servers' output. |
+| `mac/bloom start` / `stop` / `restart` | `bloom on` / `bloom off` on the Jetson: Garden, speech to text, and the LLM borrowed from Jetson Server. `restart --models` restarts only the model servers. |
+| `mac/bloom logs -f` | Garden's log. `logs llm` shows Jetson Server's llama-server journal, `logs stt` the speech server's output. |
 | `mac/bloom config wpm 300` | change `~/.config/bloom/garden.json` on the Jetson (`llm.temperature`, `breath_seconds`, ...). `config` alone prints it, `--unset` returns a key to its default. |
 | `mac/bloom open tree.html` | a Garden page in the Mac's browser, through the tunnel, so the control buttons work |
 | `mac/bloom backup` | copy the tree (finished sessions, the person's words) to `~/.local/share/bloom-mac/backups` |
@@ -58,7 +61,7 @@ Pond from the Mac instead (below).
 The key travels on SSH's standard input, so it is in no command line or shell history,
 and it is not kept on the Mac. On the Jetson it is in `~/.config/bloom/garden.json`,
 readable by its user only. With Gemini, what the person says leaves the home network
-as text; speech to text stays on the Jetson, and `llama-server` is not started.
+as text; speech to text stays on the Jetson, and Jetson Server's LLM is not borrowed.
 
 Every model call (what was sent, what came back) is appended to
 `~/.local/share/bloom/calls.jsonl` on the Jetson, and a question marked with **Strange
@@ -80,7 +83,7 @@ a local model. `mac/bloom backup` copies it to the Mac; `"record_calls": false` 
 4. Each Pond that said hello in the last two minutes is asked for its firmware build,
    which is compared with the one Garden holds.
 
-`--url http://127.0.0.1:8765` checks another Garden, for example a mock one on the Mac.
+`--url http://127.0.0.1:8775` checks another Garden, for example a mock one on the Mac.
 
 ## Pond firmware
 
@@ -98,7 +101,7 @@ first time.
 ## Garden on the Mac, models on the Jetson
 
 ```bash
-mac/bloom local            # http://127.0.0.1:8765, restart it after editing Python
+mac/bloom local            # http://127.0.0.1:8775, restart it after editing Python
 mac/bloom local --lan      # also reachable by a Pond (type the Mac's address in Pond Settings)
 ```
 
