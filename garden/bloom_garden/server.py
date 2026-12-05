@@ -22,6 +22,7 @@ from urllib.request import Request, urlopen
 
 from . import PROTOCOL, __version__
 from . import config as cfg
+from . import update
 from .firmware import MAX_IMAGE_BYTES, Store
 from .journey import Journey
 from .pipeline import MAX_AUDIO_BYTES, Sessions, provider, run_step, run_turn
@@ -48,6 +49,7 @@ class Garden:
         self.turns: deque[dict] = deque(maxlen=20)
         self.turn_lock = threading.Lock()
         self.started = time.time()
+        self.release = update.version()     # asked once: it only changes with an update, which restarts Garden
 
     def ready(self) -> bool:
         return self.mock or (
@@ -93,7 +95,8 @@ class Garden:
 
     def status(self) -> dict:
         return {
-            "version": __version__, "uptime_s": int(time.time() - self.started),
+            "version": __version__, "release": self.release, "started": int(self.started),
+            "uptime_s": int(time.time() - self.started),
             "hostname": socket.gethostname(), "port": self.config["port"],
             "wpm": int(self.config["wpm"]), "config_path": str(cfg.CONFIG_PATH),
             "services": self.services.status(), "ready": self.ready(),
@@ -228,6 +231,8 @@ class Handler(BaseHTTPRequestHandler):
             ))
         elif path == "/api/status":
             self.send_json(self.garden.status())
+        elif path == "/api/update":     # asked for by a button, never polled: it uses the network
+            self.send_json(update.check())
         elif path == "/api/tree":
             self.send_json(self.garden.tree())
         elif path == "/firmware/pond.bin":
@@ -274,6 +279,14 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json({"error": "no question has been shown on this Pond yet"}, HTTPStatus.NOT_FOUND)
                 else:
                     self.send_json({"ok": True, **flagged})
+            elif path == "/api/update":
+                # Not one of the Jetson-only controls: it can only install what the Bloom repository
+                # has released, so any device on the home network may ask for it, like a Pond update.
+                self.read_body(1024)
+                try:
+                    self.send_json({"ok": True, "message": update.start()})
+                except RuntimeError as error:
+                    self.send_json({"error": str(error)}, HTTPStatus.CONFLICT)
             elif path == "/api/firmware":
                 token = self.headers.get("X-Bloom-Token", "")
                 if not hmac.compare_digest(token, self.garden.config["upload_token"]):

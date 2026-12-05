@@ -249,3 +249,26 @@ class ServerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UpdateTests(unittest.TestCase):
+    """bloom_garden/update.py on a folder without git history (what mac/bloom deploy leaves)."""
+
+    def test_a_copied_folder_offers_the_newest_release_instead_of_failing(self):
+        from bloom_garden import update
+        original = update.REPO_DIR
+        update.REPO_DIR = Path(tempfile.mkdtemp(prefix="bloom-copy-"))
+        try:
+            info = update.check()
+            self.assertFalse(update.is_checkout())
+            self.assertTrue(info["available"] and info["adopt"])
+            self.assertIsNone(info["error"])
+            self.assertIn("Settings and reflections are kept", info["notes"])
+        finally:
+            update.REPO_DIR = original
+
+    def test_status_names_the_release_and_when_garden_started(self):
+        garden = server.Garden(cfg.load(), mock=True)
+        status = garden.status()
+        self.assertIn("release", status)
+        self.assertEqual(status["started"], int(garden.started))

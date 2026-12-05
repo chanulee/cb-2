@@ -27,6 +27,7 @@ REPO_DIR = GARDEN_DIR.parent
 sys.path.insert(0, str(GARDEN_DIR))
 from bloom_garden import __version__, jetson  # noqa: E402
 from bloom_garden import config as cfg  # noqa: E402
+from bloom_garden import update  # noqa: E402
 
 UNIT = "bloom-garden.service"
 UNIT_DIR = Path("~/.config/systemd/user").expanduser()
@@ -209,66 +210,32 @@ def cmd_boot(config: dict, enabled: bool) -> None:
     say("Start at boot: " + ("on (Bloom and the LLM load when the Jetson starts)" if enabled else "off"))
 
 
-# ---- updates: the same scheme as Jetson Server (git tags v1.2.3, else origin/main) ----
-def git(*args: str, timeout: int = 60) -> tuple[int, str, str]:
-    result = subprocess.run(["git", "-C", str(REPO_DIR), *args], capture_output=True, text=True,
-                            timeout=timeout, check=False)
-    return result.returncode, result.stdout.strip(), result.stderr.strip()
-
-
+# ---- updates: bloom_garden/update.py, shared with Garden's dashboard ----
 def version() -> str:
-    code, out, _ = git("describe", "--tags", "--match", "v[0-9]*", "--always", "--dirty")
-    return out if code == 0 else "not a git checkout"
-
-
-def check_update(fetch: bool = True) -> dict:
-    """Releases are tags named v1.2.3 (pond-v* tags are Pond firmware, not Bloom releases).
-    Until the first tag exists, new commits on origin/main count as the update."""
-    info = {"current": version(), "target": None, "available": False, "notes": "", "error": None}
-    if not (REPO_DIR / ".git").exists():
-        info["error"] = f"{REPO_DIR} is not a git checkout (copied with mac/bloom deploy?); reinstall with install.sh"
-        return info
-    if fetch:
-        code, _, err = git("fetch", "--quiet", "--tags", "origin")
-        if code:
-            info["error"] = "could not reach the repository: " + err[-300:]
-            return info
-    _, tags, _ = git("tag", "-l", "v[0-9]*", "--sort=-v:refname")
-    target = info["target"] = tags.splitlines()[0] if tags else "origin/main"
-    code, _, err = git("merge-base", "--is-ancestor", target, "HEAD")
-    if code not in (0, 1):
-        info["error"] = f"can't compare with {target}: " + (err[-300:] or f"git exit {code}")
-        return info
-    info["available"] = code == 1
-    if info["available"]:
-        info["notes"] = git("log", "--no-merges", "--format=  - %s", f"HEAD..{target}")[1][:3000]
-    return info
+    return update.version()
 
 
 def cmd_update(config: dict, only_check: bool) -> None:
-    info = check_update()
+    info = update.check()
     if info["error"]:
         fail(info["error"])
     if not info["available"]:
         say(f"Bloom is up to date ({info['current']}).")
         return
-    say(f"New Bloom: {info['target']} (you have {info['current']})" + (f"\n{info['notes']}" if info["notes"] else ""))
+    say(f"New Bloom: {info['target']} (you have: {info['current']})" + (f"\n{info['notes']}" if info["notes"] else ""))
     if only_check:
         say("Install it with: bloom update")
         return
-    if git("status", "--porcelain", "--untracked-files=no")[1]:
-        fail(f"{REPO_DIR} has local changes; commit or stash them first (git status)")
-    old = git("rev-parse", "HEAD")[1]
-    code, _, err = git("merge", "--ff-only", info["target"])
-    if code:
-        fail("update failed (local commits?): " + err[-500:])
-    changed = git("diff", "--name-only", old, "HEAD")[1].splitlines()
+    try:
+        result = update.install()
+    except RuntimeError as error:
+        fail(str(error))
     write_unit(cfg.load())
     if unit_active():
         say("Restarting Bloom with the new version.")
         systemctl("restart", UNIT)
-    say(f"Updated to {version()}.")
-    if any(name.startswith("garden/install.sh") for name in changed):
+    say(result["message"])
+    if any(name.startswith("garden/install.sh") for name in result["changed"]):
         say(f"The installer changed too. To add what is new, run: {GARDEN_DIR / 'install.sh'}")
 
 
