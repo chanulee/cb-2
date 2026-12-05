@@ -105,6 +105,14 @@ class Garden:
             "sessions": self.journey.overview(),
             "provider": "mock" if self.mock else provider(self.config),
             "recorded": self.recorder.count(),
+            # What the dashboard shows under "Settings in use" (changed in the settings file).
+            "settings": {
+                "breath_seconds": self.config["breath_seconds"], "language": self.config["language"],
+                "history_turns": self.config["history_turns"],
+                "session_idle_minutes": self.config["session_idle_minutes"],
+                "max_tokens": self.config["llm"]["max_tokens"], "record_calls": bool(self.config["record_calls"]),
+                "data_dir": str(cfg.data_dir(self.config)),
+            },
         }
 
     def tree(self) -> dict:
