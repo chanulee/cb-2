@@ -995,7 +995,7 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("value", nargs="?")
     c.add_argument("--unset", action="store_true", help="go back to the default")
     c = add("open", cmd_open, "open a Garden page on the Mac with working controls")
-    c.add_argument("page", nargs="?", default="", help="tree.html, pond.html, wordstream-lab.html (default: dashboard)")
+    c.add_argument("page", nargs="?", default="", help="tree.html, or pond.html for the dashboard with Act as a Pond on (default: dashboard)")
     c = add("tunnel", cmd_tunnel, "SSH tunnel to Garden and the model servers")
     c.add_argument("action", nargs="?", choices=["up", "down", "status"], default="status")
     c = add("control", cmd_control, "press a dashboard button")

@@ -82,7 +82,7 @@ class Garden:
             raise ValueError("Garden has no Pond firmware to push")
         results = {}
         for device, pond in list(self.ponds.items()):
-            if time.time() - pond["seen"] > 120:
+            if time.time() - pond["seen"] > 120 or pond["version"] == "browser":   # the dashboard's own Pond
                 continue
             try:
                 request = Request(f"http://{pond['address']}/api/update", data=b"{}", method="POST")

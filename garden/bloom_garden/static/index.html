@@ -8,38 +8,43 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='16' fill='%23111'/%3E%3Ccircle cx='16' cy='16' r='6' fill='%2334b57a'/%3E%3C/svg%3E">
 <style>
 /* The look of the Jetson Hub (jetson-server/web/index.html): flat grey surfaces, rounded cards, black
-   pill buttons, light and dark. Garden's one accent is green, for bars only. Text comes in four sizes
-   (13 small, 15 normal, 24 heading, 30 the word on the Pond), two weights (400, 700). */
+   pill buttons, light and dark. Garden's one accent is green, for bars only. The Pond's screen keeps the
+   device's own colours (black, and #9de7ed for the pivot letter and the ring). */
 :root{--bg:#e8e8e6;--card:#f4f4f2;--tile:#e6e6e3;--tile2:#d9d9d5;--line:#d2d2ce;--text:#111;--dim:#6d6d69;--faint:#a3a39e;
---inv:#f4f4f2;--accent:#2fa56d;--ok:#1f9d61;--red:#cf3a2b;--amber:#c98a00;--blue:#5a6fd0;--hatch:#0000001f;
+--inv:#f4f4f2;--accent:#2fa56d;--ok:#1f9d61;--red:#cf3a2b;--amber:#c98a00;--pond:#9de7ed;
 --sans:"Helvetica Neue",Helvetica,"Inter","Segoe UI",Arial,"Liberation Sans",system-ui,sans-serif;}
 @media(prefers-color-scheme:dark){:root{--bg:#131313;--card:#1d1d1c;--tile:#282827;--tile2:#343432;--line:#333331;
---text:#f1f1ee;--dim:#9c9c97;--faint:#6b6b67;--inv:#131313;--accent:#45c58a;--ok:#4cc38a;--red:#f0665a;--amber:#e0a93b;
---blue:#8b9cf0;--hatch:#ffffff24}}
+--text:#f1f1ee;--dim:#9c9c97;--faint:#6b6b67;--inv:#131313;--accent:#45c58a;--ok:#4cc38a;--red:#f0665a;--amber:#e0a93b}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;font:15px/1.45 var(--sans);background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased}
 :focus-visible{outline:2px solid var(--text);outline-offset:2px}
-header{display:flex;align-items:center;gap:10px;padding:26px 28px 10px;max-width:1400px;margin:auto;flex-wrap:wrap}
+header{display:flex;align-items:center;gap:10px;padding:26px 28px 10px;max-width:1680px;margin:auto;flex-wrap:wrap}
 .logo{width:46px;height:46px;flex:none;border-radius:50%;background:var(--text);display:grid;place-items:center}
 .logo i{width:16px;height:16px;border-radius:50%;background:var(--accent)}
 h1,h2,.stat b{font-size:24px;font-weight:700;letter-spacing:-.03em;line-height:1.05;margin:0}
 h1{margin-bottom:3px}
-.sub,.stat span,.stat small,.empty,.meta,.fb{color:var(--dim);font-size:13px;font-weight:400;letter-spacing:0}
+h3{font-size:15px;font-weight:700;margin:0}
+.sub,.stat span,.stat small,.empty,.meta,.fb,.note,.label{color:var(--dim);font-size:13px;font-weight:400;letter-spacing:0}
 header .sp{flex:1}
-main{display:grid;grid-template-columns:minmax(300px,420px) 1fr;gap:10px;padding:14px 28px 40px;max-width:1400px;margin:auto;align-items:start}
-@media(max-width:900px){main{grid-template-columns:minmax(0,1fr);padding:10px 10px 30px}header{padding:16px 12px 6px}
-main .col{display:contents}.card{padding:18px!important}}
+/* Three columns: Garden (is it working), Try it (the Pond and what it said), Lab (how it reads). */
+main{display:grid;grid-template-columns:minmax(300px,400px) minmax(380px,1fr) minmax(300px,380px);gap:10px;
+padding:14px 28px 40px;max-width:1680px;margin:auto;align-items:start}
+@media(max-width:1280px){main{grid-template-columns:minmax(300px,400px) minmax(0,1fr)}#col-lab{grid-column:2}}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr);padding:10px 10px 30px}#col-lab{grid-column:auto}
+header{padding:16px 12px 6px}.card{padding:18px!important}}
 .card,.col{min-width:0} code{overflow-wrap:anywhere;font:inherit}
+.label{padding:0 6px 2px}
 .card{background:var(--card);border-radius:20px;padding:22px}
 .head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:16px}
+.head .note{margin-top:4px}
 .col{display:grid;gap:10px;align-content:start}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--faint);flex:none}
 .ready .dot{background:var(--ok)} .loading .dot{background:var(--amber);animation:pulse 1s infinite}
 .crashed .dot{background:var(--red)} .old .dot{background:var(--amber)}
 @keyframes pulse{50%{opacity:.3}}
 .conn{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line)}
-.head+.conn,.rows>.conn:first-child{border-top:0;padding-top:0}
+.rows>.conn:first-child{border-top:0;padding-top:0}
 .rows>.conn:last-child{padding-bottom:0}
 .conn>span:first-child{display:flex;align-items:center;gap:10px;flex:none}
 .conn>span:last-child{color:var(--dim);text-align:right;min-width:0;overflow-wrap:anywhere}
@@ -54,11 +59,13 @@ display:block;width:100%;min-height:64px;resize:vertical}
 button,.btn{background:var(--tile);color:var(--text);border:0;border-radius:99px;padding:8px 16px;font:inherit;
 cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 button:hover:not(:disabled),.btn:hover{background:var(--tile2)}
-button.primary,.btn.primary{background:var(--text);color:var(--inv)}
+button.primary,.btn.primary,button[aria-pressed="true"]{background:var(--text);color:var(--inv)}
 button.primary:hover:not(:disabled),.btn.primary:hover{background:var(--dim)}
+button.small{padding:5px 12px;font-size:13px}
 button.danger{color:var(--red)}
 button:disabled{opacity:.5;cursor:default}
 .acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px;align-items:center}
+.acts .sp{flex:1}
 code.cmd{background:var(--tile);border-radius:99px;padding:4px 12px;cursor:pointer}
 code.cmd:hover{background:var(--tile2)}
 .steps{margin:0;padding-left:22px} .steps li{padding:3px 0 3px 2px}
@@ -66,39 +73,70 @@ summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-c
 summary::-webkit-details-marker{display:none}
 summary:after{content:"";width:9px;height:9px;border-right:2px solid var(--dim);border-bottom:2px solid var(--dim);transform:rotate(45deg);margin:0 6px 4px 0;transition:transform .15s}
 details[open]>summary:after{transform:rotate(225deg);margin-bottom:-4px}
-details[open]>summary{margin-bottom:16px}
-/* the Pond's round screen: always black, like the device */
-#pond{width:240px;height:240px;margin:0 auto 14px;border-radius:50%;background:#000;color:#f1f1ee;position:relative;overflow:hidden;
-font:700 30px var(--sans)}
-#word{position:absolute;top:50%;left:50%;white-space:pre;transform:translateY(-50%)}
-#word b{color:var(--accent)}
-#stage{position:absolute;bottom:44px;width:100%;text-align:center;font:400 13px var(--sans);color:#8a8a85}
+details[open]>summary{margin-bottom:14px}
+.sec{margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
+/* on/off switch */
+.switch{display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;color:var(--dim);white-space:nowrap}
+.switch input{appearance:none;width:34px;height:20px;border-radius:99px;background:var(--tile2);position:relative;margin:0;cursor:pointer;transition:background .15s}
+.switch input:after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--card);transition:left .15s}
+.switch input:checked{background:var(--text)} .switch input:checked:after{left:16px}
+
+/* ---- the Pond's round screen: always black, like the device ---- */
+#screen{width:min(100%,340px);aspect-ratio:1;margin:0 auto 14px;border-radius:50%;background:#000;color:#f1f1ee;position:relative;
+overflow:hidden;container-type:inline-size}
+#ring{position:absolute;inset:0;border-radius:50%;background:conic-gradient(var(--pond) var(--p,0%),#1b2423 0);
+-webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 5px),#000 calc(100% - 4px));
+mask:radial-gradient(farthest-side,transparent calc(100% - 5px),#000 calc(100% - 4px))}
+#breath{position:absolute;left:50%;top:50%;width:26%;aspect-ratio:1;translate:-50% -50%;border-radius:50%;
+background:radial-gradient(#9de7ed55,#9de7ed11 60%,transparent 70%);display:none}
+#breath.on{display:block;animation:breathe 8s ease-in-out infinite}
+@keyframes breathe{0%,100%{transform:scale(.6)}50%{transform:scale(2.6)}}
+#word{position:absolute;left:50%;top:50%;white-space:nowrap;font:500 7.4cqw var(--sans);letter-spacing:.01em}
+#word span{display:inline-block} #word .p{color:var(--pond)}
+#full{position:absolute;left:14%;right:14%;top:50%;transform:translateY(-50%);text-align:center;font:500 4.6cqw/1.35 var(--sans);color:#c9d4d0}
+#keys{position:absolute;left:14%;right:14%;top:50%;transform:translateY(-50%);display:grid;gap:2.2cqw}
+#keys button{font:500 4.2cqw var(--sans);border-radius:99px;padding:2.6cqw;background:#131b1a;border:1px solid #36504d;color:#edf2ef;justify-content:center}
+#keys button:hover{background:#1c2a28}
+#hint{position:absolute;bottom:11%;width:100%;text-align:center;font:400 max(12px,3cqw) var(--sans);color:#7d8a85;padding:0 18%}
+
 .turn{padding:12px 0;border-top:1px solid var(--line)} .rows>.turn:first-child{border-top:0;padding-top:0}
 .turn p{margin:2px 0 0} .turn .bad{color:var(--red)}
 pre{margin:0 0 12px;max-height:200px;overflow:auto;white-space:pre-wrap;color:var(--dim);font:13px/1.5 ui-monospace,Menlo,monospace}
+
+/* ---- wordstream controls ---- */
+.layer{padding:14px 0;border-top:1px solid var(--line)} .layer:first-child{border-top:0;padding-top:0}
+.layer .head{margin-bottom:6px}
+.layer.off .ctl{opacity:.4!important}
+.ctl{display:grid;grid-template-columns:110px 1fr 46px;gap:10px;align-items:center;font-size:13px;color:var(--dim);padding:3px 0}
+.ctl output{text-align:right;color:var(--text);font-variant-numeric:tabular-nums}
+.ctl input[type=range]{width:100%;accent-color:var(--text)}
+.ctl.check{grid-template-columns:110px 1fr} .ctl.check input{justify-self:start;accent-color:var(--text)}
+#readout{min-height:1.4em}
 .toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--text);color:var(--inv);border-radius:99px;
 padding:10px 18px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:30;max-width:calc(100vw - 24px)}
 .toast.show{opacity:1}
 </style>
 </head>
 <body>
+<svg id="defs" width="0" height="0" style="position:absolute" aria-hidden="true"><defs></defs></svg>
 <header>
   <div class="logo"><i></i></div>
-  <div><h1 id="title">Bloom Garden</h1><div class="sub" id="sub">Setup · Ponds · Experiments</div></div>
+  <div><h1>Bloom Garden</h1><div class="sub" id="sub">Connecting…</div></div>
   <div class="sp"></div>
-  <a class="btn primary" href="/tree.html">Tree ↗</a>
-  <a class="btn" href="/pond.html">Pond in the browser ↗</a>
-  <a class="btn" href="/wordstream-lab.html">Wordstream lab ↗</a>
+  <a class="btn primary" href="/tree.html">Open the tree ↗</a>
   <a class="btn" id="hub">Jetson Hub ↗</a>
 </header>
 
 <main>
-  <div class="col">
+  <!-- ============ Garden: is everything working ============ -->
+  <div class="col" id="col-garden">
+    <div class="label">Garden</div>
     <section class="card">
+      <div class="head"><h2 id="headline">…</h2></div>
       <div class="stats">
-        <div class="stat"><span>Ponds</span><b id="n-ponds">…</b></div>
-        <div class="stat"><span>Calls kept</span><b id="n-recorded">…</b></div>
-        <div class="stat"><span>Running</span><b id="uptime">…</b></div>
+        <div class="stat"><span>Ponds online</span><b id="n-ponds">…</b></div>
+        <div class="stat"><span>Sessions now</span><b id="n-sessions">…</b></div>
+        <div class="stat"><span>Up for</span><b id="uptime">…</b></div>
       </div>
       <p class="msg" id="notice" hidden></p>
       <div class="rows" id="services"></div>
@@ -107,41 +145,60 @@ padding:10px 18px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:3
     <section class="card">
       <div class="head"><h2>Ponds</h2></div>
       <div class="rows" id="ponds"></div>
-      <details style="margin-top:16px"><summary><span>Connect a new Pond</span></summary>
+      <details class="sec"><summary><h3>Add a Pond</h3></summary>
         <ol class="steps">
-          <li>Plug the Pond into the Jetson with a USB-C data cable.</li>
-          <li>On the Jetson (or over SSH) run this. It writes the firmware and your Wi-Fi name and password. Tap to copy.
+          <li>Connect the Pond to the Jetson with a USB-C data cable.</li>
+          <li>On the Jetson, or over SSH, run this command. It installs the firmware and asks for your Wi-Fi name and password. Tap to copy.
             <div class="acts" style="margin-top:8px"><code class="cmd">~/.local/share/bloom/venv/bin/python ~/cb-2/garden/flash_pond.py</code></div></li>
-          <li>Unplug it. It joins the Wi-Fi (2.4 GHz) and shows up in the list above within a minute.</li>
-          <li>If it doesn't: in the Pond's Settings, type this address: <b id="manual"></b></li>
+          <li>Choose a 2.4 GHz network. The Pond can't join 5 GHz.</li>
+          <li>Unplug the Pond. Within a minute it appears in the list above.</li>
         </ol>
+        <p class="note" style="margin:12px 0 0">Pond not found on USB? Hold the BOOT button on its side while you plug it in.<br>
+          Doesn't appear in the list? In the Pond's Settings, enter this Garden address: <b id="manual"></b></p>
       </details>
+      <div class="sec">
+        <div class="head" style="margin-bottom:12px"><h3>Firmware</h3></div>
+        <div class="rows" id="firmware"></div>
+        <div class="acts"><button class="primary" id="push">Update Ponds now</button><button id="fetch">Get the latest release</button></div>
+        <div class="fb" id="fw-result" style="margin-top:10px" hidden></div>
+      </div>
     </section>
 
     <section class="card">
-      <div class="head"><h2>Pond firmware</h2></div>
-      <div class="rows" id="firmware"></div>
-      <div class="acts"><button class="primary" id="push">Update Ponds now</button><button id="fetch">Get the latest from GitHub</button></div>
-      <div class="fb" id="fw-result" style="margin-top:10px" hidden></div>
-    </section>
-
-    <section class="card">
-      <div class="head"><h2>Bloom</h2></div>
+      <div class="head"><h2>Bloom on this Jetson</h2></div>
       <div class="rows" id="about"></div>
-      <div class="acts"><button id="upbtn">Check for updates</button></div>
+      <div class="acts"><button id="upbtn">Check for updates</button><button id="restart">Restart models</button><button class="danger" id="quit">Turn Bloom off</button></div>
       <div class="fb" id="up-result" style="margin-top:10px;white-space:pre-wrap" hidden></div>
-      <div class="acts"><code class="cmd">bloom status</code><code class="cmd">bloom update</code><code class="cmd">bloom logs -f</code><code class="cmd">bloom off</code></div>
-      <div class="acts"><button id="restart">Restart models</button><button class="danger" id="quit">Turn Bloom off</button></div>
       <div class="fb" id="ctl-result" style="margin-top:10px" hidden></div>
+      <details class="sec"><summary><h3>From a terminal</h3></summary>
+        <p class="note" style="margin:0 0 4px">Restart and Turn off only work in a browser on the Jetson. From another computer, use these over SSH. Tap to copy.</p>
+        <div class="acts" style="margin-top:8px"><code class="cmd">bloom status</code><code class="cmd">bloom update</code><code class="cmd">bloom logs -f</code><code class="cmd">bloom on</code><code class="cmd">bloom off</code></div>
+      </details>
     </section>
   </div>
 
-  <div class="col">
-    <section class="card">
-      <div class="head"><h2>Try a turn</h2><span class="meta" id="timing"></span></div>
-      <div id="pond"><span id="word"></span><span id="stage">type below, then Send</span></div>
-      <textarea id="text" placeholder="Type what you would say into the Pond">Today I kept putting off one phone call.</textarea>
-      <div class="acts"><button class="primary" id="send">Send</button><button id="forget">Forget the conversation</button></div>
+  <!-- ============ Try it: a Pond in this page, and what was said ============ -->
+  <div class="col" id="col-try">
+    <div class="label">Try it</div>
+    <section class="card" id="pond">
+      <div class="head">
+        <div><h2>Pond in the browser</h2><div class="note" id="pond-note"></div></div>
+        <label class="switch" title="Let this page receive sessions started on the tree"><input type="checkbox" id="act">Act as a Pond</label>
+      </div>
+      <div id="screen"><div id="ring"></div><div id="breath"></div><div id="word"></div><div id="full"></div><div id="keys"></div><div id="hint"></div></div>
+      <textarea id="say" placeholder="Type what you would say aloud">Today I kept putting off one phone call.</textarea>
+      <div class="acts">
+        <button class="primary" id="done" title="Ctrl+Enter">Say it</button>
+        <span class="meta" id="timing"></span>
+        <span class="sp"></span>
+        <button class="small" id="forget" title="Garden forgets the free conversation so far">Forget conversation</button>
+      </div>
+      <div class="acts" id="session-acts" hidden>
+        <button class="small" id="start">New session</button>
+        <button class="small" id="again">Repeat question</button>
+        <button class="small" id="finish" title="Same as holding Speak on the Pond">Go to closing</button>
+        <button class="small" id="flag" title="Marks the question on screen in calls.jsonl, so it is left out of training">Strange question</button>
+      </div>
     </section>
 
     <section class="card" id="sessions-card" hidden>
@@ -153,16 +210,31 @@ padding:10px 18px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:3
       <div class="head"><h2>Recent turns</h2></div>
       <div class="rows" id="turns"></div>
     </section>
+  </div>
+
+  <!-- ============ Lab: how words appear, and how Garden is set up ============ -->
+  <div class="col" id="col-lab">
+    <div class="label">Lab</div>
+    <section class="card" id="lab">
+      <div class="head"><div><h2>Wordstream</h2>
+        <div class="note">How words appear on the Pond in the browser. <b>Pond</b> is what the firmware does; the others are experiments.</div></div></div>
+      <div class="acts" id="presets" style="margin:0 0 14px"></div>
+      <textarea id="sample">What made me want that pause to end? When I said "I should already know this", whose voice was that, and what would change if I let the question stay open a little longer?</textarea>
+      <div class="acts"><button id="play">Play sample</button><label class="switch"><input type="checkbox" id="loop">Loop</label>
+        <span class="sp"></span><button class="small" id="reset">Reset</button><button class="small" id="copy">Copy settings</button></div>
+      <p class="meta" id="readout"></p>
+      <div id="groups" class="sec"></div>
+    </section>
 
     <section class="card">
-      <div class="head"><h2>Settings in use</h2></div>
+      <div class="head"><div><h2>Settings in use</h2><div class="note">Change them in the settings file, then restart Bloom.</div></div></div>
       <div class="rows" id="settings"></div>
     </section>
 
     <section class="card"><details>
       <summary><h2>Logs</h2></summary>
       <div class="meta">Speech to text</div><pre id="log-stt"></pre>
-      <div class="meta">Language model: on the Jetson run <code>llm logs</code></div><pre id="log-llm"></pre>
+      <div class="meta">Language model (full log: <code>llm logs</code> on the Jetson)</div><pre id="log-llm"></pre>
     </details></section>
   </div>
 </main>
@@ -180,14 +252,15 @@ const row = (name, value, state) => el("div", {className: "conn " + (state || ""
   el("span", {}, ...(state ? [el("i", {className: "dot"})] : []), name), el("span", {textContent: value}));
 const ago = s => s < 90 ? s + " s ago" : s < 5400 ? Math.round(s / 60) + " min ago" : Math.round(s / 3600) + " h ago";
 const span = s => s < 3600 ? [Math.max(1, Math.round(s / 60)), " min"] : [(s / 3600).toFixed(1), " h"];
+const seconds = ms => (ms / 1000).toFixed(1) + " s";
 const STATE = {ready: "Ready", loading: "Loading…", crashed: "Stopped with an error", missing: "Off"};
-const post = (path, body) => fetch(path, {method: "POST", body: JSON.stringify(body || {})});
+const post = (path, body, headers) => fetch(path, {method: "POST", headers, body: JSON.stringify(body || {})});
 // Buttons that change Garden only work on the Jetson itself; from another device Garden answers 403.
 async function control(action, resultId, busy) {
   note(resultId, busy);
   try {
     const r = await post("/api/control/" + action), data = await r.json().catch(() => ({}));
-    if (r.status === 403) { note(resultId, "This button only works in a browser on the Jetson itself. From here, use SSH and the commands above."); return null; }
+    if (r.status === 403) { note(resultId, "This button only works in a browser on the Jetson. From here, use SSH: see From a terminal."); return null; }
     if (!r.ok || data.error) { note(resultId, "That didn't work: " + (data.error || r.statusText)); return null; }
     return data;
   } catch (e) { note(resultId, "Garden didn't answer."); return null; }
@@ -196,125 +269,435 @@ for (const c of document.querySelectorAll("code.cmd")) c.onclick = () =>
   (navigator.clipboard && window.isSecureContext ? navigator.clipboard.writeText(c.textContent) : Promise.reject())
     .then(() => toast("Copied: " + c.textContent), () => toast("Select the text to copy it"));
 
-// ---- wordstream preview: the same rules as pond/firmware/main/wordstream.cpp ----
-let wpm = 270;
-const pivotIndex = n => n <= 1 ? 0 : n <= 5 ? 1 : n <= 9 ? 2 : n <= 13 ? 3 : 4;
-const dwell = word => (60000 / wpm) * (/[.!?]["')]*$/.test(word) ? 2.2 : /[,;:]$/.test(word) ? 1.5 : word.length > 8 ? 1.3 : 1);
-const queue = []; let partial = "", streaming = false, playing = false;
-function showWord(word) {
-  const p = Math.min(pivotIndex(word.length), word.length - 1), box = $("word"), pivot = el("b", {textContent: word[p]});
-  box.replaceChildren(word.slice(0, p), pivot, word.slice(p + 1));
-  box.style.marginLeft = -(pivot.offsetLeft + pivot.offsetWidth / 2) + "px";   // the pivot letter stays centred
+/* ===================================================================================
+   Wordstream. "Pond" follows pond/firmware/main/wordstream.cpp: the pivot letter by
+   word length, 2.2× after . ? !, 1.5× after , ; :, 1.3× for words over 8 letters.
+   The other presets add timing and motion that the firmware does not have yet.
+   =================================================================================== */
+const SCHEMA = {
+  timing: { title: "Timing", note: "How long each word stays.", fields: {
+    wpm:       ["words / min", 150, 450, 10, 270],
+    adaptive:  ["adaptive", true],
+    lenK:      ["length", 0, 1, 0.05, 0.5],
+    commonK:   ["common words", 0, 0.5, 0.05, 0.2],
+    sentence:  [". ? !", 1, 3.5, 0.1, 2.2],
+    clause:    [", ; :", 1, 2.5, 0.1, 1.5],
+    startK:    ["sentence start", 0, 0.6, 0.05, 0.15],
+    normalize: ["keep wpm", true],
+    tin:       ["arrive ms", 0, 400, 5, 150],
+    tout:      ["leave ms", 0, 400, 5, 110],
+    gap:       ["blank ms", 0, 150, 5, 0],
+  }},
+  fade: { title: "Fade", toggle: true, note: "The whole word comes out of a blur and goes back into one.", fields: {
+    opacity: ["opacity", 0, 1, 0.05, 1],
+    blur:    ["blur px", 0, 30, 0.5, 9],
+  }},
+  focus: { title: "Focus", toggle: true, note: "Sharpness spreads outward from the pivot letter.", fields: {
+    blurStep:  ["blur / letter", 0, 10, 0.1, 3.5],
+    lag:       ["outer lag", 0, 3, 0.05, 1.2],
+    dim:       ["outer dim", 0, 1, 0.05, 0.85],
+    holdPivot: ["pivot first", true],
+  }},
+  water: { title: "Water", toggle: true, note: "A ripple. Centre calm keeps the middle still while the ends move.", fields: {
+    amount: ["ripple", 0, 140, 1, 50],
+    rest:   ["ripple at rest", 0, 30, 0.5, 0],
+    calm:   ["centre calm", 0, 1, 0.05, 0.85],
+    reach:  ["calm reach", 1, 10, 0.5, 4],
+    freqX:  ["grain x", 0.002, 0.08, 0.002, 0.012],
+    freqY:  ["grain y", 0.005, 0.15, 0.005, 0.05],
+    flow:   ["flow", 0, 8, 0.1, 1.5],
+    rise:   ["rise px", 0, 30, 1, 6],
+  }},
+};
+const OFF = { fade: { on: false }, focus: { on: false }, water: { on: false } };
+const PRESETS = {
+  pond:          { ...OFF, timing: { adaptive: false, tin: 0, tout: 0, gap: 0, sentence: 2.2, clause: 1.5 } },
+  plain:         OFF,
+  soft:          { ...OFF, fade: { on: true, opacity: 1, blur: 9 } },
+  focus:         { ...OFF, focus: { on: true } },
+  water:         { ...OFF, fade: { on: true, opacity: 0.8, blur: 2 }, water: { on: true } },
+  "water+focus": { ...OFF, focus: { on: true, blurStep: 2, dim: 0.7 }, water: { on: true, rest: 3, calm: 1 } },
+};
+const PRESET_NAMES = { pond: "Pond", plain: "Plain", soft: "Soft", focus: "Focus", water: "Water", "water+focus": "Water + focus" };
+const defaults = () => {
+  const s = {};
+  for (const [g, def] of Object.entries(SCHEMA)) {
+    s[g] = def.toggle ? { on: false } : {};
+    for (const [k, f] of Object.entries(def.fields)) s[g][k] = f[f.length - 1];
+  }
+  return s;
+};
+let S = defaults(), preset = "pond", gardenWpm = 270;
+function applyPreset(name, replay = true) {
+  preset = name;
+  const base = defaults(), p = PRESETS[name];
+  for (const g of ["fade", "focus", "water"]) S[g] = { ...base[g], ...p[g] };
+  if (p.timing) S.timing = { ...base.timing, ...p.timing, wpm: gardenWpm };   // "Pond" reads at Garden's speed
+  if (Object.keys(inputs).length) sync();
+  if (replay) playSample();
 }
-function play() {
-  if (playing) return;
-  playing = true;
+try {
+  const saved = JSON.parse(localStorage.getItem("wordstream-lab") || "null");
+  if (saved && saved.S) { for (const g in S) Object.assign(S[g], saved.S[g]); preset = saved.preset ?? "pond"; }
+  else applyPreset("pond", false);
+} catch (e) {}
+
+const inputs = {};
+function buildLab() {
+  for (const [name, label] of Object.entries(PRESET_NAMES))
+    $("presets").append(el("button", {className: "small", textContent: label, onclick: () => applyPreset(name)}, ));
+  $("presets").querySelectorAll("button").forEach((b, i) => b.dataset.p = Object.keys(PRESET_NAMES)[i]);
+  for (const [g, def] of Object.entries(SCHEMA)) {
+    const box = el("div", {className: "layer", id: "g-" + g}), head = el("div", {className: "head"}, el("h3", {textContent: def.title}));
+    if (def.toggle) {
+      const c = el("input", {type: "checkbox", onchange: () => { S[g].on = c.checked; preset = ""; sync(); }});
+      inputs[g + ".on"] = c; head.append(el("label", {className: "switch"}, c));
+    }
+    box.append(head, el("div", {className: "note", textContent: def.note, style: "margin-bottom:6px"}));
+    for (const [k, f] of Object.entries(def.fields)) {
+      const line = el("label", {}, el("span", {textContent: f[0]}));
+      let inp;
+      if (typeof f[1] === "boolean") {
+        line.className = "ctl check";
+        inp = el("input", {type: "checkbox", onchange: () => { S[g][k] = inp.checked; preset = ""; changed(); }});
+        line.append(inp);
+      } else {
+        line.className = "ctl";
+        const out = el("output");
+        inp = el("input", {type: "range", min: f[1], max: f[2], step: f[3]});
+        inp.oninput = () => { S[g][k] = +inp.value; out.textContent = inp.value; preset = ""; changed(); };
+        inp._out = out; line.append(inp, out);
+      }
+      inputs[g + "." + k] = inp; box.append(line);
+    }
+    $("groups").append(box);
+  }
+}
+function sync() {   // state → controls
+  for (const [key, inp] of Object.entries(inputs)) {
+    const [g, k] = key.split("."), v = S[g][k];
+    if (inp.type === "checkbox") inp.checked = !!v; else { inp.value = v; inp._out.textContent = v; }
+  }
+  for (const g of ["fade", "focus", "water"]) $("g-" + g).classList.toggle("off", !S[g].on);
+  changed();
+}
+const ADAPTIVE_ONLY = ["lenK", "commonK", "startK", "normalize"];   // do nothing while adaptive is off
+function changed() {
+  for (const k of ADAPTIVE_ONLY) inputs["timing." + k].parentElement.style.opacity = S.timing.adaptive ? "" : ".4";
+  document.querySelectorAll("#presets button").forEach(b => b.setAttribute("aria-pressed", b.dataset.p === preset));
+  try { localStorage.setItem("wordstream-lab", JSON.stringify({ S, preset })); } catch (e) {}
+  readout();
+}
+
+// ---- timing: how long each word stays ----
+const COMMON = new Set("a an the of to in on at by for from with and or but if so as is am are was were be been it its i me my we our you your he she they them this that these those not no do did does have has had what when who how".split(" "));
+const bare = w => w.toLowerCase().replace(/[^a-z0-9']/g, "");
+const pivotOf = n => n <= 1 ? 0 : n <= 5 ? 1 : n <= 9 ? 2 : n <= 13 ? 3 : 4;    // as the firmware
+const ENDS = /[.!?]["')\]]*$/, BREAKS = /[,;:]["')\]]*$/;
+function schedule(text) {
+  const T = S.timing, words = text.trim().split(/\s+/).filter(Boolean), base = 60000 / T.wpm;
+  let start = true;
+  const read = words.map(w => {
+    const core = bare(w), len = core.length || 1;
+    let f = 1;
+    if (T.adaptive) {
+      f *= 1 + T.lenK * Math.max(-0.6, Math.min(1.4, (len - 5) / 5));   // 5 letters is the neutral length
+      if (COMMON.has(core)) f *= 1 - T.commonK;
+      if (/\d/.test(w)) f *= 1.3;
+      if (start) f *= 1 + T.startK;
+    } else if (w.length > 8) f = 1.3;                                   // the firmware's one length rule
+    start = ENDS.test(w);
+    return f;
+  });
+  const pause = words.map(w => ENDS.test(w) ? T.sentence : BREAKS.test(w) ? T.clause : 1);
+  const mean = read.reduce((a, b) => a + b, 0) / (read.length || 1);
+  const k = T.adaptive && T.normalize ? 1 / mean : 1;                   // "keep wpm": the rhythm changes, the pace doesn't
+  return words.map((w, i) => ({ word: w, ms: base * read[i] * k * pause[i] }));
+}
+function readout() {
+  const p = schedule($("sample").value), total = p.reduce((a, x) => a + x.ms + S.timing.gap, 0);
+  if (!p.length) { $("readout").textContent = ""; return; }
+  const ms = p.map(x => x.ms);
+  $("readout").textContent = `${p.length} words · ${(total / 1000).toFixed(1)} s · ${Math.round(p.length / total * 60000)} wpm overall · a word stays ${Math.round(Math.min(...ms))}–${Math.round(Math.max(...ms))} ms`;
+}
+
+// ---- drawing: one SVG filter per distance from the pivot letter ----
+const LEVELS = 14, F = [];
+(function buildFilters() {
+  const NS = "http://www.w3.org/2000/svg", defs = $("defs").firstChild;
+  const make = (tag, attrs) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); return n; };
+  for (let d = 0; d < LEVELS; d++) {
+    const f = make("filter", { id: "L" + d, x: "-150%", y: "-80%", width: "400%", height: "260%" });
+    const noise = make("feTurbulence", { type: "fractalNoise", numOctaves: 2, seed: 3 + d, result: "n" });
+    const disp = make("feDisplacementMap", { in: "SourceGraphic", in2: "n", xChannelSelector: "R", yChannelSelector: "G", result: "d", scale: 0 });
+    const blur = make("feGaussianBlur", { in: "d", stdDeviation: 0 });
+    f.append(noise, disp, blur); defs.append(f);
+    F.push({ noise, disp, blur });
+  }
+})();
+const clamp = (x, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, x));
+const ease = t => 1 - Math.pow(1 - clamp(t), 3);
+function setWord(word) {
+  const box = $("word"), p = Math.min(pivotOf(word.length), word.length - 1);
+  box.replaceChildren(...[...word].map((ch, i) => el("span", {textContent: ch, className: i === p ? "p" : ""})));
+  const pv = box.children[p];
+  box._dx = -(pv.offsetLeft + pv.offsetWidth / 2);   // the pivot letter's centre on the screen's centre
+  box._p = p;
+  return box;
+}
+/* `a` is how far the word is from settled: 1 → 0 while it arrives, 0 while it is read, 0 → 1 while it leaves. */
+function frame(box, a, leaving, now) {
+  const { fade, focus, water } = S, p = box._p, kids = box.children, level = [];
+  for (let i = 0; i < kids.length; i++) {
+    const d = Math.abs(i - p), L = Math.min(d, LEVELS - 1);
+    const al = focus.on ? clamp(a * (1 + d * focus.lag)) : a;
+    let blur = 0, op = 1, ripple = 0;
+    if (fade.on)  { blur += fade.blur * a; op *= 1 - fade.opacity * a; }
+    if (focus.on) { blur += focus.blurStep * d * al; if (d) op *= 1 - focus.dim * al; }
+    if (focus.on && focus.holdPivot && !d && !leaving) op = 1;
+    if (water.on) ripple = (water.amount * al + water.rest) * ((1 - water.calm) + water.calm * clamp(d / water.reach));
+    if (!level[L]) level[L] = [blur, ripple];
+    kids[i].style.opacity = op.toFixed(3);
+    kids[i].style.filter = blur > 0.02 || ripple > 0.02 ? `url(#L${L})` : "";
+  }
+  level.forEach((v, L) => {
+    F[L].blur.setAttribute("stdDeviation", v[0].toFixed(2));
+    F[L].disp.setAttribute("scale", v[1].toFixed(1));
+    if (water.on) F[L].noise.setAttribute("baseFrequency", `${water.freqX} ${(water.freqY * (1 + 0.3 * Math.sin(now / 1000 * water.flow + L))).toFixed(4)}`);
+  });
+  const rise = water.on ? (leaving ? 1 : -1) * water.rise * a : 0;
+  box.style.transform = `translate(${box._dx}px, calc(-50% + ${rise.toFixed(1)}px))`;
+}
+/* Plays `text` one word at a time, then leaves the whole line on screen, as the Pond does.
+   Frames come from a timer, not requestAnimationFrame, so a page in the background keeps going. */
+let wordTimer = null, frameTimer = null;
+function stopWords() { clearTimeout(wordTimer); clearTimeout(frameTimer); $("word").textContent = ""; }
+function wordstream(text, after, loop = false) {
+  clear();
+  lastPrompt = text;
+  const plan = schedule(text);
+  let i = 0;
   (function next() {
-    if (!queue.length) {
-      playing = false;
-      if (!streaming) { $("word").textContent = ""; $("stage").textContent = "take the time I need"; }
-      else setTimeout(play, 40);
+    if (i >= plan.length) {
+      $("word").textContent = "";
+      if (loop && plan.length) { i = 0; wordTimer = setTimeout(next, 900); return; }
+      $("full").textContent = text;
+      if (after) after();
       return;
     }
-    const word = queue.shift();
-    showWord(word);
-    setTimeout(next, dwell(word));
+    const { word, ms } = plan[i++], box = setWord(word), T = S.timing;
+    const moving = S.fade.on || S.focus.on || S.water.on;
+    const tin = moving ? Math.min(ms * 0.45, T.tin) : 0, tout = moving ? Math.min(ms * 0.35, T.tout) : 0;
+    const t0 = performance.now();
+    (function tick() {
+      const now = performance.now(), t = now - t0;
+      if (t >= ms) { box.textContent = ""; return; }
+      frame(box, t < tin ? 1 - ease(t / tin) : t > ms - tout ? ease((t - (ms - tout)) / tout) : 0, t > ms - tout, now);
+      frameTimer = setTimeout(tick, 16);
+    })();
+    wordTimer = setTimeout(next, ms + T.gap);
   })();
 }
-function feed(text) {
-  const parts = (partial + text).split(/\s+/);
-  partial = parts.pop();
-  queue.push(...parts.filter(Boolean));
-  play();
-}
-async function sendTurn() {
-  $("send").disabled = true; $("timing").textContent = ""; queue.length = 0; partial = ""; streaming = true;
-  $("word").textContent = ""; $("stage").textContent = "thinking";
-  try {
-    const response = await post("/api/text", {text: $("text").value});
-    const reader = response.body.getReader(), decoder = new TextDecoder();
-    let buffer = "";
-    for (;;) {
-      const {value, done} = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, {stream: true});
-      const lines = buffer.split("\n"); buffer = lines.pop();
-      for (const line of lines.filter(Boolean)) {
-        const event = JSON.parse(line);
-        if (event.type === "delta") { $("stage").textContent = ""; feed(event.text); }
-        else if (event.type === "done") $("timing").textContent = "first word " + seconds(event.timing.first_word_ms) + " · all " + seconds(event.timing.total_ms);
-        else if (event.type === "error") $("stage").textContent = event.message;
-      }
-    }
-  } catch (error) { $("stage").textContent = "Garden didn't answer."; }
-  if (partial) queue.push(partial);
-  partial = ""; streaming = false; play(); $("send").disabled = false; refresh();
-}
-const seconds = ms => (ms / 1000).toFixed(1) + " s";
 
-// ---- the page, from /api/status ----
+/* ===================================================================================
+   Pond in the browser. Off: free turns from this page. On ("Act as a Pond"): the page
+   says hello like a Pond, so a branch touched on the tree can come here, and the answer
+   waits for the breathing circle as on the device.
+   =================================================================================== */
+const DEVICE = "pond-browser";
+let acting = false, breath = 8, session = null, busy = false, lastPrompt = "", sampling = false;
+const headers = () => acting ? {"Content-Type": "application/json", "X-Bloom-Device": DEVICE, "X-Bloom-Version": "browser"}
+                             : {"Content-Type": "application/json"};
+function clear() { stopWords(); sampling = false; $("full").textContent = ""; $("keys").replaceChildren(); $("breath").className = ""; }
+const hint = text => { $("hint").textContent = text; };
+const ring = percent => $("ring").style.setProperty("--p", `${percent}%`);
+function idle() { clear(); ring(0); lastPrompt = "";
+  hint(acting ? "Touch a branch on the tree" : "Type below, then Say it"); }
+
+function setActing(on) {
+  acting = on; $("act").checked = on;
+  try { localStorage.setItem("bloom-act-as-pond", on ? "1" : "0"); } catch (e) {}
+  $("session-acts").hidden = !on;
+  $("pond-note").textContent = on
+    ? "This page counts as a Pond now. A branch touched on the tree may come here instead of to a real Pond."
+    : "Free turns from this page. Turn on Act as a Pond to try sessions from the tree.";
+  session = null; idle();
+  if (on) hello();
+}
+
+function show(view) {
+  session = view;
+  if (!view) { idle(); return; }
+  ring(view.progress);
+  if (view.stage === "choose") {
+    clear();
+    hint("What do I want to look at?");
+    $("keys").replaceChildren(...view.keywords.map(keyword =>
+      el("button", {textContent: keyword, onclick: () => step("/api/session/focus", {keyword})})));
+  } else if (view.stage === "speak" && view.prompt !== lastPrompt) {
+    hint("");
+    wordstream(view.prompt, () => hint("Speak, then Say it"));
+  }
+}
+
+// One step, then the reply. When acting as a Pond the breathing lasts at least `breath` seconds,
+// however fast Garden answers: the pause is part of the ritual.
+async function step(path, body) {
+  if (busy) return;
+  busy = true; clear(); $("breath").className = "on"; hint(""); $("timing").textContent = "";
+  const started = Date.now();
+  let reply = null, problem = "";
+  try {
+    const response = await post(path, body, headers());
+    for (const line of (await response.text()).split("\n").filter(Boolean)) {
+      const event = JSON.parse(line);
+      if (event.type === "done") reply = event;
+      if (event.type === "error") problem = event.message;
+      if (event.error) problem = event.error;
+    }
+  } catch (error) { problem = "Garden didn't answer."; }
+  if (reply && reply.timing && reply.timing.total_ms)
+    $("timing").textContent = (reply.timing.first_word_ms ? "first word " + seconds(reply.timing.first_word_ms) + " · " : "") + "all " + seconds(reply.timing.total_ms);
+  const wait = acting && path !== "/api/session/focus" ? Math.max(0, breath * 1000 - (Date.now() - started)) : 0;
+  setTimeout(() => {
+    busy = false; clear(); refresh();
+    if (problem || !reply) { $("full").textContent = problem || "No answer."; lastPrompt = ""; return; }
+    if (!reply.session) { wordstream(reply.text); return; }                 // a free turn
+    if (reply.session.stage === "done") {
+      ring(100); session = reply.session;
+      wordstream(reply.text, () => {
+        hint("Put the Pond back on the Garden");
+        setTimeout(() => { if (session === reply.session) show(null); }, 6000);
+      });
+      return;
+    }
+    lastPrompt = ""; show(reply.session);
+  }, wait);
+}
+
+async function hello() {
+  if (!acting || busy || sampling) return;
+  try {
+    const data = await (await fetch("/api/hello", {headers: headers()})).json();
+    breath = data.breath_seconds;
+    if (!acting || busy || sampling) return;
+    if (!data.ready) { clear(); hint("Garden is loading its models"); return; }
+    if (data.session ? (!session || session.id !== data.session.id) : (session && session.stage !== "done")) { lastPrompt = ""; show(data.session); }
+    else if (!data.session && !session && !$("full").textContent && !$("word").textContent) idle();
+  } catch (error) { hint("Looking for Garden…"); }
+}
+
+function playSample() {
+  if (busy) return;
+  const loop = $("loop").checked;
+  wordstream($("sample").value, null, loop);
+  sampling = true;                    // hello() leaves the screen alone while a sample plays
+  if (!loop) setTimeout(() => { sampling = false; }, schedule($("sample").value).reduce((a, x) => a + x.ms + S.timing.gap, 0) + 3000);
+}
+
+$("done").onclick = () => {
+  const text = $("say").value.trim();
+  if (!text || busy) return;
+  if (acting) $("say").value = "";
+  step("/api/text", {text});
+};
+$("say").addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) $("done").click(); });
+$("act").onchange = () => setActing($("act").checked);
+$("again").onclick = () => { if (session && session.prompt) { lastPrompt = ""; show(session); } };
+$("flag").onclick = async () => {
+  const data = await (await post("/api/flag", {}, headers())).json().catch(() => ({}));
+  toast(data.ok ? "Marked as a strange question" : data.error || "That didn't work");
+};
+$("finish").onclick = async () => {
+  const data = await (await post("/api/session/finish", {}, headers())).json().catch(() => ({}));
+  if (data.session) { lastPrompt = ""; show(data.session); } else toast(data.error || "No session on this Pond");
+};
+$("start").onclick = async () => {
+  const data = await (await post("/api/session/start", {branch: null}, headers())).json().catch(() => ({}));
+  lastPrompt = ""; show(data.session);
+};
+$("forget").onclick = async () => { if (await control("forget", "ctl-result")) toast("Garden forgot the conversation"); };
+$("play").onclick = playSample;
+$("loop").onchange = () => { if (sampling) playSample(); };
+$("sample").oninput = readout;
+$("reset").onclick = () => applyPreset(PRESETS[preset] ? preset : "pond");
+$("copy").onclick = async () => {
+  try { await navigator.clipboard.writeText(JSON.stringify(S)); toast("Copied the settings"); }
+  catch (e) { toast("Couldn't copy here"); }
+};
+
+/* ===================================================================================
+   Garden, from /api/status
+   =================================================================================== */
 let last = "";
 function render(s) {
-  wpm = s.wpm;
   const {llm, stt, discovery, mock} = s.services, fw = s.firmware, here = location.hostname;
   const host = here === "127.0.0.1" || here === "localhost" ? s.hostname.replace(/\.local$/, "") + ".local" : here;
+  breath = s.settings.breath_seconds;
+  if (gardenWpm !== s.wpm) { gardenWpm = s.wpm; if (preset === "pond") { S.timing.wpm = s.wpm; sync(); } }
   document.title = "Bloom Garden · " + s.hostname;
   $("sub").textContent = s.hostname + " · Bloom " + s.version;
   $("hub").href = "http://" + here + "/";
-  $("n-ponds").textContent = s.ponds.filter(p => p.age_s < 120).length;
-  $("n-recorded").textContent = s.recorded.calls;
-  $("uptime").replaceChildren(span(s.uptime_s)[0], el("small", {textContent: span(s.uptime_s)[1]}));
-  note("notice", mock ? "Mock mode: answers are canned text and no model is loaded."
-    : s.provider === "gemini" ? "Questions come from Google's Gemini: what is said leaves this network as text."
-    : s.ready ? "" : "Not ready yet: " + [llm, stt].filter(x => x.state !== "ready").map(x => x.detail).join(" · "));
-  $("services").replaceChildren(
-    row("Language model", STATE[llm.state] || llm.state, llm.state), row("Speech to text", STATE[stt.state] || stt.state, stt.state),
-    row("Found by Ponds", discovery.state === "ready" ? "On" : "Off", discovery.state),
-    row("Model", llm.state === "ready" ? llm.detail : "-"), row("Speech model", stt.detail || "-"));
 
-  $("ponds").replaceChildren(...(s.ponds.length ? s.ponds.map(p => {
+  $("headline").textContent = mock ? "Mock mode" : s.ready ? "Ready" : "Getting ready";
+  $("n-ponds").textContent = s.ponds.filter(p => p.age_s < 120 && p.version !== "browser").length;
+  $("n-sessions").textContent = s.sessions.length;
+  $("uptime").replaceChildren(span(s.uptime_s)[0], el("small", {textContent: span(s.uptime_s)[1]}));
+  note("notice", mock ? "Answers are canned text; no model is loaded."
+    : s.provider === "gemini" ? "Questions come from Google Gemini: what is said leaves this network as text."
+    : s.ready ? "" : "Waiting for: " + [llm, stt].filter(x => x.state !== "ready").map(x => x.detail).join(" · "));
+  $("services").replaceChildren(
+    row("Language model", llm.state === "ready" ? llm.detail : STATE[llm.state] || llm.state, llm.state),
+    row("Speech to text", stt.state === "ready" ? (stt.detail || "Ready") : STATE[stt.state] || stt.state, stt.state),
+    row("Visible to Ponds", discovery.state === "ready" ? "On" : "Off", discovery.state));
+
+  const ponds = s.ponds.filter(p => p.version !== "browser" || p.age_s < 120);
+  $("ponds").replaceChildren(...(ponds.length ? ponds.map(p => {
+    if (p.version === "browser") return row("Pond in the browser", "this dashboard · " + ago(p.age_s), "ready");
     const live = p.age_s < 120, current = !fw || !p.version || p.version === fw.version;
-    return row(p.id, p.address + " · firmware " + (p.version || "?") + (current ? "" : " (Garden has " + fw.version + ")") + " · " + ago(p.age_s),
+    return row(p.id, [p.address, "firmware " + (p.version || "?") + (current ? "" : " (update to " + fw.version + ")"), live ? "online" : "last seen " + ago(p.age_s)].join(" · "),
                live ? (current ? "ready" : "old") : "missing");
-  }) : [el("div", {className: "empty", textContent: "No Pond has checked in yet. A Pond on this Wi-Fi finds Garden by itself."})]));
+  }) : [el("div", {className: "empty", textContent: "No Pond yet. A Pond on this Wi-Fi finds Garden by itself; to set one up, see Add a Pond."})]));
   $("manual").textContent = host + ":" + s.port;
 
-  $("firmware").replaceChildren(...(fw ? [row("Version", fw.version), row("Size", (fw.size / 1048576).toFixed(2) + " MB"),
-      row("Build", fw.sha256.slice(0, 12)),
+  $("firmware").replaceChildren(...(fw ? [row("On Garden", fw.version + " · " + (fw.size / 1048576).toFixed(2) + " MB · " + fw.sha256.slice(0, 8)),
       row("Ponds install it", fw.auto_install ? "by themselves, at their next check-in" : "when you press Update Ponds now")]
-    : [el("div", {className: "empty", textContent: "Garden holds no Pond firmware yet. Get the latest from GitHub, or publish a build with pond/publish.sh."})]));
+    : [el("div", {className: "empty", textContent: "Garden has no Pond firmware yet. Get the latest release, or publish a build with pond/publish.sh."})]));
   $("push").disabled = !fw;
 
   $("about").replaceChildren(row("Version", s.version + " · " + s.release), row("Address", "http://" + host + ":" + s.port + "/"),
-    row("Settings file", s.config_path), row("Reflections and logs", s.settings.data_dir), row("Firmware releases", s.firmware_repo));
+    row("Settings file", s.config_path), row("Data folder", s.settings.data_dir), row("Firmware from", s.firmware_repo));
 
   $("sessions-card").hidden = !s.sessions.length;
   $("sessions").replaceChildren(...s.sessions.map(x => {
     const bar = el("span", {className: "bar"}, el("i")); bar.firstChild.style.width = x.progress + "%";
-    const what = x.stage === "choose" ? "choosing a Focus" : x.kind + (x.focus ? " · " + x.focus : "");
-    return el("div", {className: "conn"}, el("span", {textContent: (x.device || "next Pond") + " · " + what}), bar);
+    const who = x.device === DEVICE ? "Pond in the browser" : x.device || "waiting for a Pond";
+    const what = x.stage === "choose" ? "choosing a focus" : x.kind + (x.focus ? " · " + x.focus : "");
+    return el("div", {className: "conn"}, el("span", {textContent: who + " · " + what}), bar);
   }));
 
   $("turns").replaceChildren(...(s.turns.length ? s.turns.map(t => {
     const times = [t.audio_s ? t.audio_s + " s of audio" : "", t.timing.stt_ms ? "speech to text " + seconds(t.timing.stt_ms) : "",
       t.timing.first_word_ms ? "first word " + seconds(t.timing.first_word_ms) : "", t.timing.total_ms ? "all " + seconds(t.timing.total_ms) : ""];
     return el("div", {className: "turn"},
-      el("div", {className: "meta", textContent: [new Date(t.time * 1000).toLocaleTimeString(), t.device, ...times].filter(Boolean).join(" · ")}),
+      el("div", {className: "meta", textContent: [new Date(t.time * 1000).toLocaleTimeString(), t.device === DEVICE ? "Pond in the browser" : t.device, ...times].filter(Boolean).join(" · ")}),
       el("p", {textContent: t.transcript ? "“" + t.transcript + "”" : ""}),
       el("p", {className: t.error ? "bad" : "", textContent: t.error || t.reply}));
-  }) : [el("div", {className: "empty", textContent: "No turns yet. Speak into a Pond, or try one above."})]));
+  }) : [el("div", {className: "empty", textContent: "Nothing said yet. Speak into a Pond, or try one above."})]));
 
   const c = s.settings;
   $("settings").replaceChildren(row("Reading speed", s.wpm + " words a minute"), row("Breathing pause", c.breath_seconds + " s"),
     row("Language", c.language), row("Answer length", "up to " + c.max_tokens + " tokens"),
-    row("Remembers", c.history_turns + " exchanges, for " + c.session_idle_minutes + " quiet minutes"),
-    row("Keeps model calls", c.record_calls ? "yes: " + s.recorded.calls + " kept, " + s.recorded.flags + " flagged" : "no"));
-  $("log-llm").textContent = llm.log.join("\n"); $("log-stt").textContent = stt.log.join("\n") || "Nothing yet.";
+    row("Free turns remember", c.history_turns + " exchanges, for " + c.session_idle_minutes + " quiet minutes"),
+    row("Model calls kept", c.record_calls ? s.recorded.calls + " kept · " + s.recorded.flags + " marked strange" : "Off"));
+  $("log-llm").textContent = llm.log.join("\n") || "Nothing yet."; $("log-stt").textContent = stt.log.join("\n") || "Nothing yet.";
 }
+let started = 0, updating = false;
 async function refresh() {
   let s;
   try { s = await (await fetch("/api/status")).json(); }
-  catch (e) { note("notice", updating ? "Garden is restarting with the new version…" : "Garden is not answering. On the Jetson run: bloom on"); return; }
+  catch (e) { $("headline").textContent = updating ? "Updating" : "Not answering";
+    note("notice", updating ? "Garden is restarting with the new version…" : "Garden is not answering. On the Jetson run: bloom on"); return; }
   if (started && s.started !== started && updating) return location.reload();   // a new Garden answered: the update is in
   started = s.started;
   const key = JSON.stringify({...s, uptime_s: Math.round(s.uptime_s / 60), ponds: s.ponds.map(p => ({...p, age_s: Math.round(p.age_s / 10), seen: 0}))});
@@ -322,16 +705,16 @@ async function refresh() {
 }
 
 // ---- Bloom's own update: look when asked, then install; Garden restarts and the page reloads ----
-let upd = null, started = 0, updating = false;
+let upd = null;
 $("upbtn").onclick = async () => {
   const b = $("upbtn");
   if (upd && upd.available) {
-    if (!confirm("Install the Bloom update? Garden restarts; a session in progress on a Pond is lost.")) return;
+    if (!confirm("Install the Bloom update? Garden restarts, and a session in progress on a Pond is lost.")) return;
     b.disabled = true;
     try {
       const r = await post("/api/update"), data = await r.json().catch(() => ({}));
       if (!r.ok || data.error) throw new Error(data.error || r.statusText);
-      updating = true; note("up-result", "Updating… this page reloads by itself when Garden is back (about a minute).");
+      updating = true; note("up-result", "Updating… This page reloads by itself when Garden is back, in about a minute.");
     } catch (e) { b.disabled = false; note("up-result", "The update didn't start: " + e.message + ". Over SSH, run: bloom update"); }
     return;
   }
@@ -345,25 +728,29 @@ $("upbtn").onclick = async () => {
   } catch (e) { b.textContent = "Check for updates"; note("up-result", "Couldn't check: " + e.message); }
   b.disabled = false;
 };
-
-$("send").onclick = sendTurn;
-$("forget").onclick = async () => { if (await control("forget", "ctl-result")) toast("Forgotten"); };
-$("restart").onclick = async () => { if (await control("restart-models", "ctl-result", "Restarting…")) { note("ctl-result", "Restarting the models. Watch the list at the top."); refresh(); } };
+$("restart").onclick = async () => { if (await control("restart-models", "ctl-result", "Restarting…")) { note("ctl-result", "Restarting the models. Watch Status at the top."); refresh(); } };
 $("quit").onclick = async () => {
-  if (!confirm("Turn Bloom off? Ponds can't reach Garden until you run: bloom on")) return;
-  if (await control("quit", "ctl-result")) note("ctl-result", "Bloom is off. Turn it on again in the Jetson Hub, or run: bloom on");
+  if (!confirm("Turn Bloom off? Ponds can't reach Garden until you turn it on again.")) return;
+  if (await control("quit", "ctl-result")) note("ctl-result", "Bloom is off. Turn it on in the Jetson Hub, or run: bloom on");
 };
 $("push").onclick = async () => {
   const result = await control("push-firmware", "fw-result", "Telling the Ponds…");
   if (!result) return;
-  const ponds = Object.entries(result.ponds || {});
+  const ponds = Object.entries(result.ponds || {}).filter(([id]) => id !== DEVICE);
   note("fw-result", ponds.length ? ponds.map(([id, state]) => id + ": " + state).join(" · ") : "No Pond has checked in during the last two minutes.");
 };
 $("fetch").onclick = async () => {
   const result = await control("fetch-firmware", "fw-result", "Downloading…");
-  if (result) { note("fw-result", "Garden now holds " + result.version + "."); refresh(); }
+  if (result) { note("fw-result", "Garden now has " + result.version + "."); refresh(); }
 };
-refresh(); setInterval(() => { if (document.visibilityState === "visible") refresh(); }, 2000);
+
+buildLab(); sync();
+// /?pond=1 (where pond.html now leads) turns on Act as a Pond.
+const asked = new URLSearchParams(location.search).get("pond") === "1";
+setActing(asked || localStorage.getItem("bloom-act-as-pond") === "1");
+refresh();
+setInterval(() => { if (document.visibilityState === "visible") refresh(); }, 2000);
+setInterval(hello, 1500);
 </script>
 </body>
 </html>

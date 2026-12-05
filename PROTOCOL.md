@@ -143,5 +143,5 @@ Garden sends the push to every Pond that said hello in the last two minutes.
 ## Dashboard
 
 `GET /` and `GET /api/status` serve the dashboard. `GET /tree.html` is the tree screen
-and `GET /pond.html` a Pond that runs in the browser. `POST /api/control/{quit,
+The dashboard includes a Pond that runs in the browser (`/?pond=1` turns it on; `/pond.html` leads there). `POST /api/control/{quit,
 restart-models,forget,fetch-firmware,push-firmware,delete-branch}` are accepted from the Jetson itself only.

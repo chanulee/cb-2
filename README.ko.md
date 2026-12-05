@@ -113,7 +113,7 @@ Garden 화면에서 `http://<jetson>.local:8775/tree.html`을 열고 가지 하�
 
 각 단계의 규칙은 [`interaction-v2/README.md`](interaction-v2/README.md)에 있습니다.
 **Pond 펌웨어는 아직 세션을 진행하지 못합니다.** 그때까지는 브라우저에서 도는 Pond를
-씁니다: `http://<jetson>.local:8775/pond.html`. 펌웨어는 아래의 자유 턴만 합니다.
+씁니다: 대시보드(`http://<jetson>.local:8775/`)에서 **Act as a Pond**를 켭니다. 펌웨어는 아래의 자유 턴만 합니다.
 
 ## 한 턴이 진행되는 과정
 
