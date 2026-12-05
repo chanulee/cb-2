@@ -62,7 +62,7 @@ from the desktop icon.
 | `bloom off` | Stops them and gives the LLM back: the memory is free again |
 | `bloom status` | Garden, the LLM, speech to text, start at boot, version |
 | `bloom boot on` | Bloom (and the LLM) start when the Jetson starts, even with nobody logged in |
-| `bloom update` | Installs the newest Bloom release (`bloom update check` only looks) |
+| `bloom update` | Installs the newest Bloom release (`bloom update check` only looks). The dashboard does the same: **Bloom → Check for updates** |
 | `bloom logs -f` | Garden's log |
 
 The desktop icon **Bloom Garden** runs `bloom on` and opens the dashboard; right-click it
@@ -92,8 +92,11 @@ Bloom is an app on top of it, and calls the same functions Jetson Server's own t
   the Hub's Server list then has a line "Bloom: On / Off".
 - **Updates** work like Jetson Server's: releases are git tags named `v1.2.3` (tags named
   `pond-v1.2.3` are Pond firmware); until the first tag exists, new commits on `main` count.
-  `bloom update` only fast-forwards, and stops without changing anything if files in `~/cb-2`
-  were edited. Jetson Server updates itself separately (Jetson Control > Updates, `llm update`).
+  `bloom update` and the dashboard's **Check for updates** button only fast-forward, and stop without
+  changing anything if files in `~/cb-2` were edited. A copy that `mac/bloom deploy` put there has no git
+  history: the first update replaces its files with the newest release once (settings and reflections
+  live outside the folder and are kept), and from then on it updates like any other install.
+  Jetson Server updates itself separately (Jetson Control > Updates, `llm update`).
   To release Bloom: merge to `main`, then `git tag v0.3.0 && git push origin v0.3.0`.
 
 ## Managing it from a Mac
