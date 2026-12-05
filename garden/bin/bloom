@@ -1,0 +1,292 @@
+#!/usr/bin/python3
+"""bloom - turn Bloom on and off on this Jetson. Works the same with or without a desktop.
+
+  bloom on                   start Garden; it loads the LLM through Jetson Server (10-30 s)
+  bloom off                  stop Garden and give the LLM back to Jetson Server (frees the memory)
+  bloom restart              off, then on
+  bloom status               Garden, the LLM, speech to text, start at boot, version
+  bloom logs [-f]            Garden's log
+  bloom boot on|off          start Bloom when the Jetson starts, even with nobody logged in
+  bloom update [check]       install the newest Bloom release (check = only look)
+  bloom open                 open the dashboard in a browser (desktop only)
+
+Bloom runs on Jetson Server: the LLM, the website, power and SSH are managed with `llm`
+and Jetson Control. Bloom adds Garden (the Pond's server) and speech to text.
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.error import URLError
+from urllib.request import urlopen
+
+GARDEN_DIR = Path(__file__).resolve().parent.parent
+REPO_DIR = GARDEN_DIR.parent
+sys.path.insert(0, str(GARDEN_DIR))
+from bloom_garden import __version__, jetson  # noqa: E402
+from bloom_garden import config as cfg  # noqa: E402
+
+UNIT = "bloom-garden.service"
+UNIT_DIR = Path("~/.config/systemd/user").expanduser()
+
+
+def say(text: str = "") -> None:
+    print(text, flush=True)
+
+
+def fail(text: str) -> None:
+    print(f"bloom: {text}", file=sys.stderr)
+    sys.exit(1)
+
+
+def systemctl(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True, check=False)
+
+
+def log_path(config: dict) -> Path:
+    return cfg.data_dir(config) / "logs" / "garden.log"
+
+
+def unit_text(config: dict) -> str:
+    return f"""# written by `bloom` (Bloom on Jetson Server). Rewritten on every update.
+[Unit]
+Description=Bloom Garden: the Pond's server (speech to text, questions, word stream)
+After=network-online.target
+
+[Service]
+WorkingDirectory={GARDEN_DIR}
+Environment=PYTHONUNBUFFERED=1
+Environment=PATH=/usr/local/cuda/bin:/usr/local/bin:/usr/bin:/bin
+Environment=LD_LIBRARY_PATH=/usr/local/cuda/lib64
+ExecStart=/usr/bin/python3 -m bloom_garden
+# whisper-server and the mDNS advert are child processes: stopping the unit stops them too,
+# and Garden gives the LLM back to Jetson Server on the way out.
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+StandardOutput=append:{log_path(config)}
+StandardError=inherit
+
+[Install]
+WantedBy=default.target
+"""
+
+
+def write_unit(config: dict) -> None:
+    """(Re)write the unit when it differs; never through an old symlink."""
+    path = UNIT_DIR / UNIT
+    text = unit_text(config)
+    if path.is_file() and not path.is_symlink() and path.read_text() == text:
+        return
+    UNIT_DIR.mkdir(parents=True, exist_ok=True)
+    log_path(config).parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink():
+        path.unlink()
+    path.write_text(text)
+    systemctl("daemon-reload")
+
+
+def unit_active() -> bool:
+    return systemctl("is-active", UNIT).stdout.strip() in ("active", "activating", "reloading")
+
+
+def unit_enabled() -> bool:
+    return systemctl("is-enabled", UNIT).stdout.strip() == "enabled"
+
+
+def garden_status(config: dict) -> dict | None:
+    try:
+        with urlopen(f"http://127.0.0.1:{config['port']}/api/status", timeout=2) as response:
+            return json.load(response)
+    except (URLError, OSError, ValueError):
+        return None
+
+
+def wait_ready(config: dict, seconds: int = 180) -> bool:
+    deadline, shown = time.time() + seconds, ""
+    while time.time() < deadline:
+        status = garden_status(config)
+        if status:
+            services = status["services"]
+            line = f"  llm {services['llm']['state']}, speech to text {services['stt']['state']}"
+            if line != shown:
+                say(line)
+                shown = line
+            if status["ready"]:
+                return True
+            if "crashed" in line:
+                return False
+        elif not unit_active():
+            return False
+        time.sleep(1.5)
+    return False
+
+
+def cmd_on(config: dict) -> None:
+    if not jetson.installed():
+        fail("Jetson Server is not installed. Run: ~/cb-2/garden/install.sh")
+    write_unit(config)
+    result = systemctl("start", UNIT)
+    if result.returncode:
+        fail(f"could not start Garden: {result.stderr.strip()}\n  See: bloom logs")
+    say(f"Bloom starting. Loading the LLM through Jetson Server ({jetson.wanted_model(config) or 'its current model'}).")
+    if wait_ready(config):
+        say(f"Bloom is on: http://{os.uname().nodename}.local:{config['port']}/  The Pond finds it by itself.")
+    else:
+        fail("Garden did not become ready. See: bloom logs, llm logs")
+
+
+def cmd_off(config: dict) -> None:
+    # Garden gives the LLM back on its way out and logs what it did; this catches a Garden
+    # that could not (killed, crashed), from the same record.
+    path = cfg.data_dir(config) / jetson.BORROW_FILE
+    record = json.loads(path.read_text() or "{}") if path.is_file() else {}
+    systemctl("stop", UNIT)
+    try:
+        jetson.give_back(config)
+    except (RuntimeError, OSError, ValueError) as error:
+        say(f"Could not give the LLM back to Jetson Server: {error}")
+    if record and not record.get("started"):
+        llm = "The LLM keeps running for whoever used it before Bloom" + (
+            f", with {record['previous_model']} again." if record.get("previous_model") else ".")
+    else:
+        llm = "The LLM is stopped too; the memory is free."
+    say(f"Bloom is off: Garden and speech to text are stopped. {llm}")
+
+
+def cmd_status(config: dict) -> None:
+    status = garden_status(config)
+    say(f"Bloom {__version__} ({version()})  start at boot: {'on' if unit_enabled() else 'off'}")
+    if status is None:
+        say("Garden: off" + (" (starting)" if unit_active() else "   start it: bloom on"))
+    else:
+        services = status["services"]
+        say(f"Garden: {'ready' if status['ready'] else 'not ready'}  http://{status['hostname']}:{config['port']}/")
+        for name, label in (("llm", "LLM"), ("stt", "speech"), ("discovery", "discovery")):
+            say(f"  {label:<10}{services[name]['state']:<9}{services[name].get('detail', '')}")
+        say(f"  Ponds seen: {len(status.get('ponds') or [])}")
+    if jetson.installed():
+        settings = jetson.jc().load_config()
+        say(f"Jetson Server LLM: {jetson.jc().health()} ({settings['MODEL']})")
+    else:
+        say("Jetson Server: not installed")
+
+
+def cmd_logs(config: dict, follow: bool) -> None:
+    path = log_path(config)
+    if not path.is_file():
+        fail(f"no log yet at {path}")
+    os.execvp("tail", ["tail", "-n", "60", *(["-f"] if follow else []), str(path)])
+
+
+def cmd_boot(config: dict, enabled: bool) -> None:
+    write_unit(config)
+    systemctl("enable" if enabled else "disable", UNIT)
+    if enabled:
+        linger = subprocess.run(["loginctl", "show-user", os.environ.get("USER", ""), "-p", "Linger"],
+                                capture_output=True, text=True, check=False).stdout.strip()
+        if linger != "Linger=yes":
+            say("Note: user services only start at boot with lingering on: sudo loginctl enable-linger $USER")
+    say("Start at boot: " + ("on (Bloom and the LLM load when the Jetson starts)" if enabled else "off"))
+
+
+# ---- updates: the same scheme as Jetson Server (git tags v1.2.3, else origin/main) ----
+def git(*args: str, timeout: int = 60) -> tuple[int, str, str]:
+    result = subprocess.run(["git", "-C", str(REPO_DIR), *args], capture_output=True, text=True,
+                            timeout=timeout, check=False)
+    return result.returncode, result.stdout.strip(), result.stderr.strip()
+
+
+def version() -> str:
+    code, out, _ = git("describe", "--tags", "--match", "v[0-9]*", "--always", "--dirty")
+    return out if code == 0 else "not a git checkout"
+
+
+def check_update(fetch: bool = True) -> dict:
+    """Releases are tags named v1.2.3 (pond-v* tags are Pond firmware, not Bloom releases).
+    Until the first tag exists, new commits on origin/main count as the update."""
+    info = {"current": version(), "target": None, "available": False, "notes": "", "error": None}
+    if not (REPO_DIR / ".git").exists():
+        info["error"] = f"{REPO_DIR} is not a git checkout (copied with mac/bloom deploy?); reinstall with install.sh"
+        return info
+    if fetch:
+        code, _, err = git("fetch", "--quiet", "--tags", "origin")
+        if code:
+            info["error"] = "could not reach the repository: " + err[-300:]
+            return info
+    _, tags, _ = git("tag", "-l", "v[0-9]*", "--sort=-v:refname")
+    target = info["target"] = tags.splitlines()[0] if tags else "origin/main"
+    code, _, err = git("merge-base", "--is-ancestor", target, "HEAD")
+    if code not in (0, 1):
+        info["error"] = f"can't compare with {target}: " + (err[-300:] or f"git exit {code}")
+        return info
+    info["available"] = code == 1
+    if info["available"]:
+        info["notes"] = git("log", "--no-merges", "--format=  - %s", f"HEAD..{target}")[1][:3000]
+    return info
+
+
+def cmd_update(config: dict, only_check: bool) -> None:
+    info = check_update()
+    if info["error"]:
+        fail(info["error"])
+    if not info["available"]:
+        say(f"Bloom is up to date ({info['current']}).")
+        return
+    say(f"New Bloom: {info['target']} (you have {info['current']})" + (f"\n{info['notes']}" if info["notes"] else ""))
+    if only_check:
+        say("Install it with: bloom update")
+        return
+    if git("status", "--porcelain", "--untracked-files=no")[1]:
+        fail(f"{REPO_DIR} has local changes; commit or stash them first (git status)")
+    old = git("rev-parse", "HEAD")[1]
+    code, _, err = git("merge", "--ff-only", info["target"])
+    if code:
+        fail("update failed (local commits?): " + err[-500:])
+    changed = git("diff", "--name-only", old, "HEAD")[1].splitlines()
+    write_unit(cfg.load())
+    if unit_active():
+        say("Restarting Bloom with the new version.")
+        systemctl("restart", UNIT)
+    say(f"Updated to {version()}.")
+    if any(name.startswith("garden/install.sh") for name in changed):
+        say(f"The installer changed too. To add what is new, run: {GARDEN_DIR / 'install.sh'}")
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    command = args[0] if args else "status"
+    config = cfg.load()
+    if command == "on":
+        cmd_on(config)
+    elif command == "off":
+        cmd_off(config)
+    elif command == "restart":
+        cmd_off(config)
+        cmd_on(config)
+    elif command == "status":
+        cmd_status(config)
+    elif command == "logs":
+        cmd_logs(config, "-f" in args)
+    elif command == "boot" and args[1:] in (["on"], ["off"]):
+        cmd_boot(config, args[1] == "on")
+    elif command == "update" and args[1:] in ([], ["check"]):
+        cmd_update(config, args[1:] == ["check"])
+    elif command == "unit":                 # used by the installer
+        write_unit(config)
+    elif command == "open":
+        url = f"http://127.0.0.1:{config['port']}/"
+        if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+            say(f"No desktop here. Open http://{os.uname().nodename}.local:{config['port']}/ on another device.")
+            return
+        subprocess.Popen(["xdg-open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    elif command in ("-h", "--help", "help"):
+        say(__doc__.strip())
+    else:
+        fail(f"unknown command. See: bloom help\n\n{__doc__.strip()}")
+
+
+if __name__ == "__main__":
+    main()

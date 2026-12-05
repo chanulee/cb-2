@@ -2,31 +2,32 @@
 
 # Garden
 
-The Jetson side of Bloom 2. It needs only the Python that ships with Ubuntu; the two
-model servers (`llama-server`, `whisper-server`) are separate programs that Garden
-starts and stops.
+The Jetson side of Bloom 2, an app on [Jetson Server](https://github.com/chanulee/jetson-server).
+It needs only the Python that ships with Ubuntu. Speech to text (`whisper-server`) is a
+child process of Garden; the language model is Jetson Server's `llama-server`, which
+Garden borrows while it runs ([`bloom_garden/jetson.py`](bloom_garden/jetson.py)).
 
 ## Everyday use
 
 | Do this | To |
 | --- | --- |
-| Double-click **Bloom Garden** on the desktop | start Garden and open the dashboard |
-| Right-click the icon, "Stop Bloom Garden" | stop Garden and free the GPU memory |
-| `./launcher/start.sh --background` | start without a browser (used by `--autostart`) |
+| `bloom on` (or double-click **Bloom Garden** on the desktop) | start Garden and speech to text, load the LLM through Jetson Server |
+| `bloom off` (or right-click the icon, "Turn Bloom off") | stop them and give the LLM back, freeing the memory |
+| `bloom boot on` | start Bloom whenever the Jetson starts, also headless |
 | `python3 -m bloom_garden --mock` | run with canned answers and no model, to test a Pond |
 
-The dashboard at <http://localhost:8765> shows whether the models are loaded, which
+The dashboard at <http://localhost:8775> shows whether the models are loaded, which
 Ponds have checked in, the firmware Garden offers, and the recent turns with their
 timings. Its text box runs a turn without a Pond and previews the wordstream.
 
 Two more pages:
 
-- <http://localhost:8765/tree.html> is the tree. Touch a branch to continue it, or
+- <http://localhost:8775/tree.html> is the tree. Touch a branch to continue it, or
   **+ new branch**. Put this page full screen on the Garden's display.
-- <http://localhost:8765/pond.html> is a Pond that runs in the browser: the round
+- <http://localhost:8775/pond.html> is a Pond that runs in the browser: the round
   screen, the breathing, the keyword choice, the bar. You type what you would say.
   With it a whole session can be tried before any Pond hardware works. Open it from
-  another computer as `http://<jetson>.local:8765/pond.html`.
+  another computer as `http://<jetson>.local:8775/pond.html`.
 
 ## Settings
 
@@ -38,18 +39,23 @@ change need to be in it; the defaults are in [`bloom_garden/config.py`](bloom_ga
   "wpm": 300,
   "language": "en",
   "breath_seconds": 8,
-  "llm": { "model": "/home/me/models/gemma-4-E2B-it-Q4_K_M.gguf" },
+  "llm": { "model": "gemma-4-E2B-it-Q4_K_M.gguf" },
   "firmware": { "auto_install": false }
 }
 ```
 
 To change what the model is told, copy [`bloom_garden/system_prompt.txt`](bloom_garden/system_prompt.txt)
-to `~/.config/bloom/system_prompt.txt` and edit the copy. Restart Garden after changes.
+to `~/.config/bloom/system_prompt.txt` and edit the copy. Run `bloom restart` after changes.
 
-Garden looks for `llama.cpp/build/bin/llama-server`, `whisper.cpp/build/bin/whisper-server`
-and `models/` under `~/.local/share/bloom`, then `$BLOOM_SCRATCH_DIR`, then
-`~/.gemini/antigravity/scratch` (the earlier `archive/garden/g4q4-setup` location). If a
-server already answers on port 8080 or 8081, Garden uses it and starts nothing.
+`llm.model` names a file in Jetson Server's model folder (`llm models` lists them); empty
+means the first of Qwen3.5-4B and Gemma 4 E2B that is there. Context size is Jetson
+Server's (`llm ctx`). `llm.provider` is `jetson-server` (default), `gemini`, or `local`
+for an OpenAI-compatible server at `llm.url` that something else runs (`mac/bloom local`).
+
+Garden looks for `whisper.cpp/build/bin/whisper-server` and its model under
+`~/.local/share/bloom`, then `$BLOOM_SCRATCH_DIR`, then `~/.gemini/antigravity/scratch`
+(the earlier `archive/garden/g4q4-setup` location). If a server already answers on port
+8091, Garden uses it and starts nothing.
 
 ## Development
 
@@ -63,7 +69,9 @@ python3 -m bloom_garden --mock --open
 - `bloom_garden/store.py` the tree on disk (`~/.local/share/bloom/tree.json`)
 - `bloom_garden/pipeline.py` one turn: PCM → whisper.cpp → llama.cpp → events
 - `bloom_garden/server.py` HTTP routes ([`../PROTOCOL.md`](../PROTOCOL.md))
-- `bloom_garden/services.py` model server processes and the mDNS advert
+- `bloom_garden/services.py` whisper-server, the mDNS advert, and asking for the LLM
+- `bloom_garden/jetson.py` borrowing Jetson Server's LLM on start and giving it back on stop
+- `bin/bloom` the Jetson's `bloom` command: the systemd unit, on/off, boot, updates
 - `bloom_garden/firmware.py` the Pond image Garden serves
 - `bloom_garden/static/` dashboard (`index.html`), tree (`tree.html`), Pond in the browser (`pond.html`)
 - `tools/session_eval.py` plays scripted sessions against a model and checks what it wrote

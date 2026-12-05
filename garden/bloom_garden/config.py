@@ -14,7 +14,8 @@ PACKAGE_DIR = Path(__file__).resolve().parent
 
 DEFAULTS: dict = {
     "host": "0.0.0.0",
-    "port": 8765,
+    # 8765 and 8080 belong to Jetson Server (MCP, LLM), which Bloom runs on.
+    "port": 8775,
     "data_dir": "~/.local/share/bloom",
     "language": "en",
     # Words per minute of the Pond wordstream, and the line it shows before the first turn.
@@ -25,18 +26,24 @@ DEFAULTS: dict = {
     "history_turns": 6,
     "session_idle_minutes": 20,
     "llm": {
-        # local: llama-server on this computer. gemini: Google's API; the person's words
-        # (as text, never audio) then leave the home network. For development.
-        "provider": "local",
+        # jetson-server: the LLM of Jetson Server, which Bloom borrows while it is on.
+        # local: an OpenAI-compatible server at "url" that something else runs (mac/bloom local).
+        # gemini: Google's API; the person's words (as text, never audio) then leave the home
+        # network. For development.
+        "provider": "jetson-server",
         "url": "http://127.0.0.1:8080",
-        "server_bin": "",
+        "api_key": "",
+        # Model file name in Jetson Server's model folder; empty = the first of PREFERRED_LLM_MODELS.
         "model": "",
         "ctx_size": 4096,
         "temperature": 0.7,
         # Session questions, keywords and depth scores (schema-constrained replies).
         "json_temperature": 0.4,
         "max_tokens": 160,
-        "extra_args": [],
+        # Sent with every request, so Jetson Server's own defaults (tuned for Gemma) do not apply.
+        "top_k": 40,
+        "top_p": 0.95,
+        "min_p": 0.05,
     },
     "gemini": {
         "api_key": "",
@@ -48,7 +55,7 @@ DEFAULTS: dict = {
     # Keep every model call in calls.jsonl (data_dir), for fine-tuning a local model later.
     "record_calls": True,
     "stt": {
-        "url": "http://127.0.0.1:8081",
+        "url": "http://127.0.0.1:8091",
         "server_bin": "",
         "model": "",
         "extra_args": [],
@@ -126,20 +133,6 @@ def _pick_model(directories: list[Path], pattern: str, preferred: tuple[str, ...
             if path.name == name:
                 return path
     return found[0] if found else None
-
-
-def find_llm(config: dict) -> tuple[Path | None, Path | None]:
-    """(llama-server binary, GGUF model), each None when not installed."""
-    roots = search_roots(config)
-    binary = _first_file(
-        [config["llm"]["server_bin"]]
-        + [root / "llama.cpp/build/bin/llama-server" for root in roots]
-        + [shutil.which("llama-server")]
-    )
-    model = _first_file([config["llm"]["model"]]) or _pick_model(
-        [root / "models" for root in roots], "*.gguf", PREFERRED_LLM_MODELS
-    )
-    return binary, model
 
 
 def find_stt(config: dict) -> tuple[Path | None, Path | None]:

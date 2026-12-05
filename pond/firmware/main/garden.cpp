@@ -16,7 +16,7 @@ namespace bloom::garden {
 namespace {
 
 constexpr char TAG[] = "garden";
-constexpr int DEFAULT_PORT = 8765;
+constexpr int DEFAULT_PORT = 8775;   // 8765 is Jetson Server's MCP port
 std::mutex guard;
 std::string discovered;
 

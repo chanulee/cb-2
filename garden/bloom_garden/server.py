@@ -298,9 +298,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"ok": True})
             threading.Thread(target=self.server.shutdown, daemon=True).start()
         elif action == "restart-models":
-            garden.services.llm.stop()
-            garden.services.stt.stop()
-            garden.services.start()
+            garden.services.restart_models()
             self.send_json({"ok": True})
         elif action == "delete-branch":
             branch = str(json.loads(body or b"{}").get("id", ""))
@@ -331,7 +329,7 @@ def running(port: int) -> bool:
 def main() -> int:
     parser = argparse.ArgumentParser(prog="bloom_garden", description="Run the Bloom Garden")
     parser.add_argument("--host", help="address to listen on (default from config: 0.0.0.0)")
-    parser.add_argument("--port", type=int, help="port to listen on (default from config: 8765)")
+    parser.add_argument("--port", type=int, help="port to listen on (default from config: 8775)")
     parser.add_argument("--mock", action="store_true", help="answer with canned text, load no model")
     parser.add_argument("--open", action="store_true", help="open the dashboard in a browser")
     parser.add_argument("--stop", action="store_true", help="stop the Garden that is running")

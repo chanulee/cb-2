@@ -3,8 +3,10 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/chanulee/cb-2/main/install.sh | bash
 #
-# It downloads this repository to ~/cb-2 (or updates it) and runs garden/install.sh,
-# which installs Garden on the Jetson and flashes the Pond over USB-C.
+# It downloads this repository to ~/cb-2 (or updates it) and runs garden/install.sh, which
+# installs Jetson Server (the platform: LLM, website, updates) if it is not there yet, then
+# Bloom on top of it, and flashes the Pond over USB-C. ~/cb-2 is the installed program: it
+# is a git checkout, and `bloom update` moves it to the newest release.
 set -euo pipefail
 
 REPO_URL="${BLOOM_REPO_URL:-https://github.com/chanulee/cb-2.git}"

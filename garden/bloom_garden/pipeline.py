@@ -110,9 +110,13 @@ def chat_request(config: dict, payload: dict) -> Request:
         url = f"{gemini['url'].rstrip('/')}/chat/completions"
         headers = {"Content-Type": "application/json", "Authorization": f"Bearer {gemini['api_key']}"}
     else:
-        payload = {**payload, "model": "local", **NO_THINKING}
-        url = f"{config['llm']['url'].rstrip('/')}/v1/chat/completions"
+        llm = config["llm"]
+        sampling = {key: llm[key] for key in ("top_k", "top_p", "min_p") if key in llm}
+        payload = {**sampling, **payload, "model": "local", **NO_THINKING}
+        url = f"{llm['url'].rstrip('/')}/v1/chat/completions"
         headers = {"Content-Type": "application/json"}
+        if llm.get("api_key"):
+            headers["Authorization"] = f"Bearer {llm['api_key']}"
     return Request(url, data=json.dumps(payload).encode(), headers=headers, method="POST")
 
 

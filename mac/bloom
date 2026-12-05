@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """bloom: run and manage Bloom 2 from a Mac.
 
-The Garden and its models live on the Jetson. This tool reaches it over SSH (to
-install, deploy, start and stop) and over HTTP (to read status and test the Pond
+Garden and speech to text live on the Jetson, on top of Jetson Server, which runs the
+LLM. This tool reaches it over SSH (to install, deploy, start and stop) and over HTTP (to read status and test the Pond
 protocol). Nothing model-related is installed on the Mac. Python standard library only.
 
     mac/bloom connect chanwoo@192.168.45.31    remember the Jetson, test SSH
@@ -45,7 +45,7 @@ CONFIG_DIR = Path(os.environ.get("BLOOM_MAC_DIR", "~/.config/bloom")).expanduser
 CONFIG_PATH = CONFIG_DIR / "mac.json"
 MAC_DATA = Path(os.environ.get("BLOOM_MAC_DATA", "~/.local/share/bloom-mac")).expanduser()
 SSH = os.environ.get("BLOOM_SSH", "ssh")
-DEFAULTS = {"ssh": "", "host": "", "port": 8765, "remote_dir": "cb-2"}
+DEFAULTS = {"ssh": "", "host": "", "port": 8775, "remote_dir": "cb-2"}
 
 # Paths on the Jetson, relative to the home directory (where SSH commands start).
 REMOTE_CONFIG = ".config/bloom/garden.json"
@@ -53,7 +53,8 @@ REMOTE_DATA = ".local/share/bloom"
 
 # Ports on the Mac that the SSH tunnel maps to the Jetson's loopback.
 TUNNEL = {"garden": 18765, "llm": 18080, "stt": 18081}
-TUNNEL_REMOTE = {"garden": 8765, "llm": 8080, "stt": 8081}
+# Garden and speech to text are Bloom's; the LLM is Jetson Server's (its PORT in config.env).
+TUNNEL_REMOTE = {"garden": 8775, "llm": 8080, "stt": 8091}
 
 DEPLOY_EXCLUDES = (
     ".git", ".claude", ".DS_Store", "archive", "__pycache__", "*.pyc", "build",
@@ -177,6 +178,28 @@ def tunnel_running(config: dict) -> bool:
                           capture_output=True, check=False).returncode == 0
 
 
+def remote_ports(config: dict) -> dict:
+    """Garden, llm and stt ports on the Jetson: Garden's from its garden.json, the LLM's
+    from Jetson Server's config.env (or garden.json when Garden uses another server)."""
+    script = ("import json,os,re,urllib.parse as u\n"
+              f"p=os.path.expanduser('~/{REMOTE_CONFIG}')\n"
+              "c=json.load(open(p)) if os.path.exists(p) else {}\n"
+              "port=lambda k,d:u.urlparse((c.get(k) or {}).get('url','')).port or d\n"
+              f"llm=port('llm',{TUNNEL_REMOTE['llm']})\n"
+              "e=os.path.expanduser('~/.config/jetson-server/config.env')\n"
+              "if (c.get('llm') or {}).get('provider','jetson-server')=='jetson-server' and os.path.exists(e):\n"
+              "    m=re.search(r'^PORT=\"(\\d+)\"',open(e).read(),re.M); llm=int(m.group(1)) if m else llm\n"
+              f"print(c.get('port',{TUNNEL_REMOTE['garden']}),llm,port('stt',{TUNNEL_REMOTE['stt']}))")
+    result = subprocess.run(ssh_base(["-o", "BatchMode=yes", "-o", "ConnectTimeout=6"])
+                            + [target(config), "python3 -c " + shlex.quote(script)],
+                            capture_output=True, text=True, check=False)
+    try:
+        garden, llm, stt = (int(value) for value in result.stdout.split())
+        return {"garden": garden, "llm": llm, "stt": stt}
+    except ValueError:
+        return dict(TUNNEL_REMOTE, garden=int(config["port"]))
+
+
 def tunnel_up(config: dict) -> None:
     """Map Garden and both model servers on the Jetson's loopback to ports on this Mac.
 
@@ -186,9 +209,10 @@ def tunnel_up(config: dict) -> None:
     if tunnel_running(config):
         return
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    ports = remote_ports(config)
     forwards: list[str] = []
     for name, local in TUNNEL.items():
-        forwards += ["-L", f"127.0.0.1:{local}:127.0.0.1:{TUNNEL_REMOTE[name]}"]
+        forwards += ["-L", f"127.0.0.1:{local}:127.0.0.1:{ports[name]}"]
     argv = [SSH, "-fN", "-M", "-S", tunnel_socket(), "-o", "ExitOnForwardFailure=yes",
             "-o", "ServerAliveInterval=30", *forwards, target(config)]
     if subprocess.run(argv, check=False).returncode != 0:
@@ -222,7 +246,7 @@ def cmd_connect(args: argparse.Namespace) -> int:
     say(f"Jetson: {config['ssh']}  (Garden at http://{config['host']}:{config['port']})")
 
     probe = (f"uname -sm; hostname; test -d {shlex.quote(config['remote_dir'])}/garden && echo checkout; "
-             f"test -x {REMOTE_DATA}/llama.cpp/build/bin/llama-server && echo llama; "
+             f"test -f .config/jetson-server/config.env && echo jetson-server; "
              f"test -x {REMOTE_DATA}/whisper.cpp/build/bin/whisper-server && echo whisper; true")
     result = subprocess.run(ssh_base(["-o", "BatchMode=yes", "-o", "ConnectTimeout=6"]) + [args.target, probe],
                             capture_output=True, text=True, check=False)
@@ -237,8 +261,11 @@ def cmd_connect(args: argparse.Namespace) -> int:
     mark(True, f"SSH: {lines[1] if len(lines) > 1 else '?'} ({lines[0]})")
     mark("checkout" in lines or None, f"Bloom checkout in ~/{config['remote_dir']}" if "checkout" in lines
          else "Bloom is not on the Jetson yet")
-    built = "llama" in lines and "whisper" in lines
-    mark(built or None, "llama.cpp and whisper.cpp are built" if built else "model servers are not built yet")
+    mark("jetson-server" in lines or None, "Jetson Server is installed (it runs the LLM)" if "jetson-server" in lines
+         else "Jetson Server is not installed yet (mac/bloom install adds it)")
+    built = "jetson-server" in lines and "whisper" in lines
+    mark("whisper" in lines or None, "speech to text (whisper.cpp) is built" if "whisper" in lines
+         else "speech to text is not built yet")
     status = reachable(garden_url(config))
     mark(bool(status) or None, "Garden is running" if status else "Garden is not running")
     if not built:
@@ -266,7 +293,7 @@ def probe_host(address: str) -> dict | None:
     except OSError:
         pass
     try:
-        hello = get_json(f"http://{address}:8765/api/hello", timeout=1.0)
+        hello = get_json(f"http://{address}:{DEFAULTS['port']}/api/hello", timeout=1.0)
         if hello.get("name") == "bloom-garden":
             found["garden"] = hello
     except (URLError, OSError, ValueError):
@@ -276,7 +303,7 @@ def probe_host(address: str) -> dict | None:
 
 def cmd_find(_args: argparse.Namespace) -> int:
     prefix = lan_prefix()
-    say(f"Looking on {prefix}.0/24 for SSH (port 22) and a Garden (port 8765) ...")
+    say(f"Looking on {prefix}.0/24 for SSH (port 22) and a Garden (port {DEFAULTS['port']}) ...")
     with concurrent.futures.ThreadPoolExecutor(64) as pool:
         found = [f for f in pool.map(probe_host, [f"{prefix}.{n}" for n in range(1, 255)]) if f]
     for host in found:
@@ -298,8 +325,9 @@ def cmd_tunnel(args: argparse.Namespace) -> int:
         say("Tunnel closed.")
     elif args.action == "up":
         tunnel_up(config)
+        ports = remote_ports(config)
         for name, port in TUNNEL.items():
-            say(f"  127.0.0.1:{port} -> Jetson {name} (127.0.0.1:{TUNNEL_REMOTE[name]})")
+            say(f"  127.0.0.1:{port} -> Jetson {name} (127.0.0.1:{ports[name]})")
     else:
         say("Tunnel is open." if tunnel_running(config) else "Tunnel is closed.")
     return 0
@@ -321,17 +349,18 @@ def rsync_checkout(config: dict) -> None:
 
 
 def start_script(config: dict) -> str:
-    return f"{shlex.quote(config['remote_dir'])}/garden/launcher/start.sh"
+    """The Jetson's own `bloom` command (garden/bin/bloom), in the copy mac/bloom deploys."""
+    return f"{shlex.quote(config['remote_dir'])}/garden/bin/bloom"
 
 
 def stop_garden(config: dict) -> None:
     port = int(config["port"])
-    remote(config, f"{start_script(config)} --stop; for i in $(seq 40); do "
+    remote(config, f"{start_script(config)} off; for i in $(seq 40); do "
                    f"curl -s -o /dev/null http://127.0.0.1:{port}/api/status || break; sleep 0.5; done")
 
 
 def start_garden(config: dict) -> None:
-    remote(config, f"{start_script(config)} --background")
+    remote(config, f"{start_script(config)} unit && systemctl --user start bloom-garden.service")
 
 
 def wait_ready(config: dict, seconds: int) -> bool:
@@ -391,7 +420,7 @@ def cmd_start(_args: argparse.Namespace) -> int:
 
 def cmd_stop(_args: argparse.Namespace) -> int:
     stop_garden(load())
-    say("Garden stopped; the GPU memory is free.")
+    say("Bloom is off: Garden and speech to text stopped, the LLM given back to Jetson Server.")
     return 0
 
 
@@ -457,7 +486,11 @@ def cmd_status(args: argparse.Namespace) -> int:
 
 def cmd_logs(args: argparse.Namespace) -> int:
     config = load()
-    if args.what in ("llm", "stt"):
+    if args.what == "llm":      # Jetson Server's llama-server: its journal, like `llm logs`
+        follow = " -f" if args.follow else ""
+        return remote(config, f"journalctl --user -u llama-server.service --no-pager -n {int(args.lines)}{follow}",
+                      tty=args.follow, check=False).returncode
+    if args.what == "stt":
         status = reachable(garden_url(config))
         if status is None:
             raise Fail("Garden is not running, so it has no model log to show.")
@@ -540,7 +573,7 @@ path = pathlib.Path(sys.argv[1]); key = sys.stdin.read().strip()
 data = json.loads(path.read_text()) if path.is_file() else {}
 if sys.argv[2] == 'remove':
     data.get('gemini', {}).pop('api_key', None)
-    data.setdefault('llm', {})['provider'] = 'local'
+    data.setdefault('llm', {})['provider'] = 'jetson-server'
 else:
     data.setdefault('gemini', {})['api_key'] = key
     data.setdefault('llm', {})['provider'] = 'gemini'
@@ -587,16 +620,17 @@ def cmd_model(args: argparse.Namespace) -> int:
     config = load()
     settings = remote_settings(config)
     if args.which is None:
-        which = (settings.get("llm") or {}).get("provider", "local")
-        name = (settings.get("gemini") or {}).get("model", "the default Gemini model") if which == "gemini" else "llama-server on the Jetson"
-        say(f"{which}: {name}")
+        which = (settings.get("llm") or {}).get("provider", "jetson-server")
+        name = (settings.get("gemini") or {}).get("model", "the default Gemini model") if which == "gemini" else "Jetson Server's LLM"
+        say(f"{'gemini' if which == 'gemini' else 'local'}: {name}")
         return 0
     if args.which == "gemini" and not (settings.get("gemini") or {}).get("api_key"):
         raise Fail("No Gemini key on the Jetson yet. Run: mac/bloom key")
-    remote_python(config, SET_SCRIPT, REMOTE_CONFIG, "llm.provider", "set", json.dumps(args.which))
+    provider = "gemini" if args.which == "gemini" else "jetson-server"
+    remote_python(config, SET_SCRIPT, REMOTE_CONFIG, "llm.provider", "set", json.dumps(provider))
     if args.name:
         if args.which != "gemini":
-            raise Fail("A model name only applies to gemini. The local model file is set with: mac/bloom config llm.model <path>")
+            raise Fail("A model name only applies to gemini. The local model is set with: mac/bloom config llm.model <file name in Jetson Server's model folder>")
         remote_python(config, SET_SCRIPT, REMOTE_CONFIG, "gemini.model", "set", json.dumps(args.name))
     return 0 if apply_restart(config) else 1
 
@@ -827,21 +861,22 @@ def cmd_fw(args: argparse.Namespace) -> int:
 
 # ---- commands: Garden on the Mac ----------------------------------------------------
 def cmd_local(args: argparse.Namespace) -> int:
-    """Garden's Python on this Mac, for working on screens; both models stay on the Jetson."""
+    """Garden's Python on this Mac, for working on screens; the models stay on the Jetson."""
     config = load()
     tunnel_up(config)
     settings_path = CONFIG_DIR / "garden-mac.json"
-    if not settings_path.is_file():
-        settings_path.write_text(json.dumps({
-            "data_dir": str(MAC_DATA),
-            "llm": {"url": f"http://127.0.0.1:{TUNNEL['llm']}"},
-            "stt": {"url": f"http://127.0.0.1:{TUNNEL['stt']}"},
-        }, indent=2) + "\n")
+    settings = json.loads(settings_path.read_text()) if settings_path.is_file() else {"data_dir": str(MAC_DATA)}
+    # Jetson Server's llama-server wants its API key; it stays in a 600 file on this Mac.
+    key = remote_text(config, "sed -n 's/^API_KEY=\"\\(.*\\)\"$/\\1/p' ~/.config/jetson-server/config.env 2>/dev/null; true", check=False)
+    settings["llm"] = {**settings.get("llm", {}), "provider": "local", "url": f"http://127.0.0.1:{TUNNEL['llm']}", "api_key": key}
+    settings["stt"] = {**settings.get("stt", {}), "url": f"http://127.0.0.1:{TUNNEL['stt']}"}
+    settings_path.write_text(json.dumps(settings, indent=2) + "\n")
+    settings_path.chmod(0o600)
     for name in ("llm", "stt"):
         try:
             http(f"http://127.0.0.1:{TUNNEL[name]}/health", timeout=3).close()
         except (URLError, OSError):
-            say(f"Warning: the Jetson's {name} server does not answer. Start Garden there: mac/bloom start")
+            say(f"Warning: the Jetson's {name} server does not answer. Turn Bloom on there: mac/bloom start")
     host = "0.0.0.0" if args.lan else "127.0.0.1"  # noqa: S104 - asked for with --lan
     say(f"Garden on this Mac: http://127.0.0.1:{args.port}/  (models on {config['ssh']}, tree in {MAC_DATA})")
     if args.lan:
@@ -931,24 +966,24 @@ def parser() -> argparse.ArgumentParser:
         return command
 
     def with_url(command: argparse.ArgumentParser) -> argparse.ArgumentParser:
-        command.add_argument("--url", help="another Garden, for example http://127.0.0.1:8765")
+        command.add_argument("--url", help="another Garden, for example http://127.0.0.1:8775")
         return command
 
     c = add("connect", cmd_connect, "remember the Jetson and test SSH")
     c.add_argument("target", help="user@address, or a Host from ~/.ssh/config")
     c.add_argument("--host", help="address for HTTP, when it differs from the SSH one")
-    c.add_argument("--port", type=int, help="Garden's port (8765)")
+    c.add_argument("--port", type=int, help="Garden's port (8775)")
     c.add_argument("--dir", help="checkout on the Jetson, relative to its home (cb-2)")
     add("find", cmd_find, "look for the Jetson on this Wi-Fi")
     c = add("install", cmd_install, "copy this checkout to the Jetson and run garden/install.sh there")
     c.add_argument("--flash-on-jetson", action="store_true", help="let the installer flash a Pond plugged into the Jetson")
-    c.add_argument("options", nargs="*", help="passed to install.sh, for example --skip-models, --autostart")
+    c.add_argument("options", nargs="*", help="passed to install.sh, for example --skip-models, --autostart (start Bloom at boot)")
     c = add("deploy", cmd_deploy, "copy this checkout to the Jetson and restart Garden")
     c.add_argument("--no-restart", action="store_true")
-    add("start", cmd_start, "start Garden and its models on the Jetson")
-    add("stop", cmd_stop, "stop Garden and free the GPU memory")
+    add("start", cmd_start, "bloom on: Garden, speech to text, and the LLM borrowed from Jetson Server")
+    add("stop", cmd_stop, "bloom off: stop them and give the LLM back, freeing the memory")
     c = add("restart", cmd_restart, "restart Garden")
-    c.add_argument("--models", action="store_true", help="restart only the two model servers")
+    c.add_argument("--models", action="store_true", help="restart only speech to text and Jetson Server's LLM")
     c = with_url(add("status", cmd_status, "models, Ponds, firmware, last turn"))
     c.add_argument("--json", action="store_true")
     c = add("logs", cmd_logs, "Garden's log on the Jetson")
@@ -984,7 +1019,7 @@ def parser() -> argparse.ArgumentParser:
                    help="flash: also store Garden's address on the Pond (default value: the Jetson's)")
     c.add_argument("options", nargs="*", help="flash: passed to garden/flash_pond.py")
     c = add("local", cmd_local, "run Garden on this Mac with the Jetson's models")
-    c.add_argument("--port", type=int, default=8765)
+    c.add_argument("--port", type=int, default=8775)
     c.add_argument("--lan", action="store_true", help="listen on the Wi-Fi so a Pond can use this Garden")
     return top
 

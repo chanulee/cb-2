@@ -1,4 +1,8 @@
-"""Child processes Garden keeps alive: llama-server, whisper-server, mDNS advert."""
+"""What Garden needs running: the LLM (borrowed from Jetson Server), whisper-server, mDNS advert.
+
+whisper-server and the advert are child processes, so they live exactly as long as Garden
+(systemd stops the whole group with `bloom off`). The LLM is Jetson Server's: Garden asks for
+it on start and gives it back on stop, see jetson.py."""
 
 from __future__ import annotations
 
@@ -14,6 +18,7 @@ from urllib.parse import urlparse
 from urllib.request import urlopen
 
 from . import config as cfg
+from . import jetson
 
 MDNS_SERVICE = "_bloom._tcp"
 
@@ -84,26 +89,11 @@ class Service:
         return {"state": self.state(), "detail": self.detail, "log": list(self.log)[-12:]}
 
 
-def llm_command(config: dict, binary: Path, model: Path) -> list[str]:
-    """Settings validated on the Orin Nano Super 8 GB in archive/garden/g4q4-setup/run.sh."""
-    address = urlparse(config["llm"]["url"])
-    return [
-        str(binary), "-m", str(model),
-        "--host", address.hostname or "127.0.0.1", "--port", str(address.port or 8080),
-        "--n-gpu-layers", "99", "--flash-attn", "on", "--parallel", "1",
-        "--ctx-size", str(config["llm"]["ctx_size"]),
-        "--threads", str(os.cpu_count() or 4),
-        "--batch-size", "128", "--ubatch-size", "64", "--cache-ram", "0",
-        "--reasoning-budget", "0",      # no thinking before the answer; see pipeline.NO_THINKING
-        *map(str, config["llm"]["extra_args"]),
-    ]
-
-
 def stt_command(config: dict, binary: Path, model: Path) -> list[str]:
     address = urlparse(config["stt"]["url"])
     return [
         str(binary), "-m", str(model),
-        "--host", address.hostname or "127.0.0.1", "--port", str(address.port or 8081),
+        "--host", address.hostname or "127.0.0.1", "--port", str(address.port or 8091),
         "-l", config["language"], "-t", str(min(os.cpu_count() or 4, 4)),
         *map(str, config["stt"]["extra_args"]),
     ]
@@ -143,43 +133,77 @@ class Services:
     def __init__(self, config: dict, mock: bool = False) -> None:
         self.config = config
         self.mock = mock
+        self.llm_detail = ""
+        if self.provider() == "jetson-server" and not mock and jetson.installed():
+            config["llm"]["url"], config["llm"]["api_key"] = jetson.connection()
         self.llm = Service("llm", config["llm"]["url"])
         self.stt = Service("stt", config["stt"]["url"])
         self.advert = Advert()
+
+    def provider(self) -> str:
+        return self.config["llm"].get("provider", "jetson-server")
 
     def start(self) -> None:
         self.advert.start(int(self.config["port"]))
         if self.mock:
             self.llm.detail = self.stt.detail = "mock mode: no model is loaded"
             return
-        wanted = [(self.stt, cfg.find_stt(self.config), stt_command, "whisper-server")]
-        if not self.remote_llm():       # with a hosted model the GPU memory stays free
-            wanted.insert(0, (self.llm, cfg.find_llm(self.config), llm_command, "llama-server"))
-        for service, (binary, model), build, what in wanted:
-            if binary is None or model is None:
-                missing = what if binary is None else "a model file"
-                service.detail = f"{missing} not found; run garden/install.sh"
-                if healthy(service.url):
-                    service.detail = f"using the server already running at {service.url}"
-                continue
-            service.start(build(self.config, binary, model), model.name)
+        self.start_llm()
+        self.start_stt()
+
+    def start_llm(self) -> None:
+        if self.provider() != "jetson-server":
+            return                          # gemini, or a server something else runs
+        try:
+            self.llm_detail = jetson.borrow(self.config)
+        except (RuntimeError, OSError, ValueError) as error:
+            self.llm_detail = f"could not start Jetson Server's LLM: {error}"
+
+    def start_stt(self) -> None:
+        binary, model = cfg.find_stt(self.config)
+        if binary is None or model is None:
+            self.stt.detail = f"{'whisper-server' if binary is None else 'a model file'} not found; run garden/install.sh"
+            if healthy(self.stt.url):
+                self.stt.detail = f"using the server already running at {self.stt.url}"
+            return
+        self.stt.start(stt_command(self.config, binary, model), model.name)
+
+    def restart_models(self) -> None:
+        self.stt.stop()
+        if self.provider() == "jetson-server" and jetson.installed():
+            jetson.jc().restart()
+        self.start_stt()
 
     def stop(self) -> None:
-        self.llm.stop()
         self.stt.stop()
         self.advert.stop()
+        if self.provider() == "jetson-server" and not self.mock and jetson.installed():
+            try:
+                done = jetson.give_back(self.config)
+                if done:
+                    print(f"Gave the LLM back to Jetson Server: {done}", flush=True)
+            except (RuntimeError, OSError, ValueError) as error:
+                print(f"Could not give the LLM back to Jetson Server: {error}", flush=True)
 
     def remote_llm(self) -> bool:
-        return self.config["llm"].get("provider") == "gemini"
+        return self.provider() == "gemini"
 
     def llm_status(self) -> dict:
-        if not self.remote_llm():
-            return self.llm.status()
-        gemini = self.config["gemini"]
-        if not gemini["api_key"]:
-            return {"state": "missing", "detail": "Gemini is chosen but no API key is set (mac/bloom key)", "log": []}
-        return {"state": "ready", "log": [],
-                "detail": f"Gemini API, {gemini['model']}: what is said leaves this network as text"}
+        if self.provider() == "gemini":
+            gemini = self.config["gemini"]
+            if not gemini["api_key"]:
+                return {"state": "missing", "detail": "Gemini is chosen but no API key is set (mac/bloom key)", "log": []}
+            return {"state": "ready", "log": [],
+                    "detail": f"Gemini API, {gemini['model']}: what is said leaves this network as text"}
+        if self.provider() == "jetson-server":
+            if not jetson.installed():
+                return {"state": "missing", "detail": "Jetson Server is not installed; run garden/install.sh", "log": []}
+            state, detail = jetson.state()
+            if state == "ready" and self.llm_detail:
+                detail = self.llm_detail
+            return {"state": state, "detail": detail, "log": []}
+        state = "ready" if healthy(self.llm.url) else "missing"
+        return {"state": state, "detail": f"OpenAI-compatible server at {self.llm.url}", "log": []}
 
     def status(self) -> dict:
         if self.mock:

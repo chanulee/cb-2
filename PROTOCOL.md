@@ -2,7 +2,7 @@
 
 Version 2 adds sessions. A Pond that only speaks version 1 still works: it gets free turns.
 
-HTTP/1.1 on port 8765, no TLS, home LAN only. Garden is the server.
+HTTP/1.1 on port 8775, no TLS, home LAN only. Garden is the server.
 
 ## Discovery
 
@@ -69,8 +69,8 @@ only. Receivers must ignore types they do not know.
 Try it without a Pond:
 
 ```bash
-curl -N -X POST --data-binary @speech.raw http://jetson.local:8765/api/turn
-curl -N -X POST -d '{"text":"I kept putting off a call."}' http://jetson.local:8765/api/text
+curl -N -X POST --data-binary @speech.raw http://jetson.local:8775/api/turn
+curl -N -X POST -d '{"text":"I kept putting off a call."}' http://jetson.local:8775/api/text
 ```
 
 `POST /api/text` takes `{"text": "..."}` in place of audio and answers with the same stream.
@@ -117,7 +117,7 @@ After the closing sentence, `delta` is the person's own sentence (shown back onc
 `session.stage` is `done`. The branch has then grown; `GET /api/tree` shows it.
 
 ```bash
-G=http://jetson.local:8765; H='X-Bloom-Device: pond-test'
+G=http://jetson.local:8775; H='X-Bloom-Device: pond-test'
 curl -X POST -H "$H" -d '{"branch":null}' $G/api/session/start
 curl -N -X POST -H "$H" -d '{"text":"I said yes right away. It needs four weeks."}' $G/api/text
 curl -N -X POST -H "$H" -d '{"keyword":"said yes right away"}' $G/api/session/focus

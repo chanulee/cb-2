@@ -11,7 +11,7 @@ Nothing leaves your home network.
 | | Pond | Garden |
 | --- | --- | --- |
 | Hardware | Waveshare ESP32-S3 Touch AMOLED 1.75 | NVIDIA Jetson Orin Nano Super Developer Kit |
-| Job | Button, microphones, wordstream display | Speech to text, language model, firmware updates |
+| Job | Button, microphones, wordstream display | Speech to text, questions, firmware updates; the language model runs on [Jetson Server](https://github.com/chanulee/jetson-server) |
 | Code | [`pond/`](pond/) (ESP-IDF, C++) | [`garden/`](garden/) (Python standard library) |
 
 ## Install
@@ -34,11 +34,13 @@ The Jetson runs its normal Ubuntu desktop (JetPack) and is online.
 curl -fsSL https://raw.githubusercontent.com/chanulee/cb-2/main/install.sh | bash
 ```
 
-It asks for your password once, then works through seven steps: system packages, CUDA
-and swap, llama.cpp with the Qwen3.5-4B model (2.7 GB), whisper.cpp with its
-`base.en` model, the desktop icon, the Pond firmware, and starting Garden. A first run
-takes 30 to 60 minutes, almost all of it compiling and downloading. Steps that are
-already done are skipped, so it is safe to run again.
+It works through eight steps: system packages; [Jetson Server](https://github.com/chanulee/jetson-server)
+with the Qwen3.5-4B model (2.7 GB), if it is not installed yet; CUDA and swap; whisper.cpp
+with its `base.en` model; the `bloom` command and its service; the desktop icon (only
+with a desktop); the Pond firmware; and turning Bloom on. Jetson Server's own installer
+shows a short menu and asks for a chat password. A first run takes 30 to 60 minutes,
+almost all of it compiling and downloading. Steps that are already done are skipped, so
+it is safe to run again.
 
 **2. When it says "Connect the Pond", plug the Pond into the Jetson and press Enter.**
 
@@ -49,10 +51,46 @@ Wi-Fi.
 **3. Unplug the Pond and use it.** Press **Speak** (or the BOOT button on the side),
 talk, press **Done**. The answer streams onto the screen.
 
-After a reboot of the Jetson, double-click **Bloom Garden** on the desktop. It starts
-the models and opens the dashboard; closing the browser does not stop it. Right-click
-the icon and choose "Stop Bloom Garden", or press "Quit Garden" in the dashboard, to
-free the memory. `./garden/install.sh --autostart` makes it start at every login.
+## Turning Bloom on and off
+
+Bloom works the same with or without a desktop: over SSH, on a Jetson booted headless, or
+from the desktop icon.
+
+| Command on the Jetson | What it does |
+| --- | --- |
+| `bloom on` | Starts Garden and speech to text, and loads the LLM through Jetson Server (10-30 s) |
+| `bloom off` | Stops them and gives the LLM back: the memory is free again |
+| `bloom status` | Garden, the LLM, speech to text, start at boot, version |
+| `bloom boot on` | Bloom (and the LLM) start when the Jetson starts, even with nobody logged in |
+| `bloom update` | Installs the newest Bloom release (`bloom update check` only looks) |
+| `bloom logs -f` | Garden's log |
+
+The desktop icon **Bloom Garden** runs `bloom on` and opens the dashboard; right-click it
+for "Turn Bloom off". From a Mac: `mac/bloom start` and `mac/bloom stop`.
+
+## Bloom on Jetson Server
+
+[Jetson Server](https://github.com/chanulee/jetson-server) is the platform Bloom runs on.
+It runs the LLM (llama.cpp on the GPU), the Jetson Hub website on port 80, power, SSH and
+Tailscale settings, and its own updates; manage it with `llm`, Jetson Control or the Hub.
+Bloom is an app on top of it, and calls the same functions Jetson Server's own tools use
+(`garden/bloom_garden/jetson.py`).
+
+- **One model in memory.** Bloom has no llama-server of its own. `bloom on` asks Jetson
+  Server for the LLM: it switches Jetson Server to Bloom's model if another one is set,
+  and starts it if it was off. `bloom off` undoes exactly that: it stops the LLM only if
+  Bloom started it, and sets the previous model back. Jetson Server's *sleep when idle*
+  works too: the model then unloads after quiet minutes and loads again on the next question.
+- **Ports.** Jetson Server keeps its own: 80 (Hub), 8080 (LLM, localhost only), 8765 (MCP),
+  8766 (chat login). Bloom uses 8775 (Garden) and 8091 (speech to text, localhost only).
+- **Memory.** While Bloom is off it uses none. While on: Garden (a small Python process),
+  whisper-server with `base.en`, and the LLM, which is the large part (about 3 GB for Qwen3.5-4B).
+  Do not run another model on Jetson Server at the same time.
+- **Updates** work like Jetson Server's: releases are git tags named `v1.2.3` (tags named
+  `pond-v1.2.3` are Pond firmware); until the first tag exists, new commits on `main` count.
+  `bloom update` only fast-forwards, and stops without changing anything if files in `~/cb-2`
+  were edited. Jetson Server updates itself separately (Jetson Control > Updates, `llm update`).
+  To release Bloom: merge to `main`, then `git tag v0.3.0 && git push origin v0.3.0`.
 
 ## Managing it from a Mac
 
@@ -62,7 +100,7 @@ Gemini API in place of the local model; what is said then leaves the home networ
 
 ## How a session works
 
-Open `http://<jetson>.local:8765/tree.html` on the Garden's screen and touch a branch,
+Open `http://<jetson>.local:8775/tree.html` on the Garden's screen and touch a branch,
 or **+ new branch**. The session then runs on the Pond:
 
 1. The Pond shows a first question. You speak.
@@ -78,7 +116,7 @@ or **+ new branch**. The session then runs on the Pond:
 
 The rules behind each step are in [`interaction-v2/README.md`](interaction-v2/README.md).
 **The Pond firmware does not run sessions yet.** Until it does, use the Pond in the
-browser: `http://<jetson>.local:8765/pond.html`. The firmware still does free turns:
+browser: `http://<jetson>.local:8775/pond.html`. The firmware still does free turns:
 
 ## How a turn works
 
@@ -87,7 +125,7 @@ Pond                                   Garden (Jetson)
 ────                                   ───────────────
 press Speak, talk, press Done
 16 kHz mono PCM  ── POST /api/turn ──▶ whisper.cpp  (speech to text, GPU)
-                                       llama.cpp    (language model, streamed, GPU)
+                                       llama.cpp    (language model via Jetson Server, streamed, GPU)
 wordstream  ◀── one JSON line per ──── {"type":"delta","text":" What"} ...
                 piece of the answer
 ```
@@ -95,7 +133,7 @@ wordstream  ◀── one JSON line per ──── {"type":"delta","text":" Wh
 - **Finding each other.** Garden advertises `_bloom._tcp` with mDNS (avahi). The Pond
   queries for it, so no IP address is typed. An address can be typed in Pond Settings
   if a router blocks mDNS.
-- **Protocol.** Plain HTTP on port 8765: one request per turn, answered with
+- **Protocol.** Plain HTTP on port 8775: one request per turn, answered with
   newline-delimited JSON as the model produces text. Details: [`PROTOCOL.md`](PROTOCOL.md).
   You can drive it with `curl`.
 - **Wordstream.** Rapid serial visual presentation: one word at a time at 270 words
@@ -111,7 +149,7 @@ wordstream  ◀── one JSON line per ──── {"type":"delta","text":" Wh
 
 | Choice | Default | Change it in |
 | --- | --- | --- |
-| Language model | Qwen3.5-4B Q4_K_M via `llama-server`, 4096 token context | `llm` in `~/.config/bloom/garden.json`; `BLOOM_LLM=gemma` at install |
+| Language model | Qwen3.5-4B Q4_K_M on Jetson Server's `llama-server` | `llm.model` in `~/.config/bloom/garden.json` (a file in Jetson Server's model folder); `BLOOM_LLM=gemma` at install; context size: `llm ctx` |
 | Breathing pause | at least 8 seconds | `breath_seconds` in `garden.json` |
 | Speech to text | `ggml-base.en` via `whisper-server` | `stt` and `language` in `garden.json` |
 | What the model is told | First-person inner voice, one question, at most 45 words | `~/.config/bloom/system_prompt.txt` |
@@ -142,10 +180,12 @@ one. Its speed on the Jetson has not been measured yet; Gemma 4 E2B is the faste
 
 ```text
 install.sh               one-line entry point
-garden/install.sh        the seven setup steps on the Jetson
+garden/install.sh        the setup steps on the Jetson (installs Jetson Server first)
+garden/bin/bloom         the Jetson's bloom command: on, off, status, boot, update
 garden/flash_pond.py     first USB flash of the Pond, with Wi-Fi
-garden/launcher/         desktop icon and start script
-garden/bloom_garden/     server, turn pipeline, model processes, dashboard
+garden/launcher/         desktop icon (a wrapper around bloom on/off)
+garden/bloom_garden/     server, turn pipeline, speech to text, dashboard
+garden/bloom_garden/jetson.py   how Bloom uses Jetson Server's LLM
 mac/bloom                Mac-side tool: install, deploy, status, check, firmware
 pond/firmware/           ESP-IDF project
 pond/publish.sh          hand a firmware build to Garden

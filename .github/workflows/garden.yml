@@ -26,3 +26,5 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Shell script syntax
         run: bash -n install.sh && bash -n garden/install.sh && bash -n garden/launcher/start.sh
+      - name: The bloom command compiles
+        run: python -m py_compile garden/bin/bloom
