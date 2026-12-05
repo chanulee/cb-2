@@ -123,7 +123,7 @@ or **+ new branch**. The session then runs on the Pond:
 
 The rules behind each step are in [`interaction-v2/README.md`](interaction-v2/README.md).
 **The Pond firmware does not run sessions yet.** Until it does, use the Pond in the
-browser: `http://<jetson>.local:8775/pond.html`. The firmware still does free turns:
+browser on the dashboard (`http://<jetson>.local:8775/`, turn on **Act as a Pond**). The firmware still does free turns:
 
 ## How a turn works
 

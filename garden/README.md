@@ -24,10 +24,15 @@ Two more pages:
 
 - <http://localhost:8775/tree.html> is the tree. Touch a branch to continue it, or
   **+ new branch**. Put this page full screen on the Garden's display.
-- <http://localhost:8775/pond.html> is a Pond that runs in the browser: the round
-  screen, the breathing, the keyword choice, the bar. You type what you would say.
-  With it a whole session can be tried before any Pond hardware works. Open it from
-  another computer as `http://<jetson>.local:8775/pond.html`.
+- <http://localhost:8775/> is the dashboard, in three columns:
+  - **Garden**: status, Ponds (with adding one and firmware), and Bloom on this Jetson.
+  - **Try it**: a Pond that runs in the browser (the round screen, the breathing, the
+    keyword choice, the ring) and the recent turns. You type what you would say. Off,
+    it sends free turns. With **Act as a Pond** on, it says hello like a Pond, so a
+    branch touched on the tree can come to it and a whole session can be tried before
+    any Pond hardware works. `/?pond=1` opens the dashboard with it on.
+  - **Lab**: the wordstream (the **Pond** preset is what the firmware does; the others
+    are experiments), the settings in use, and the logs.
 
 ## Settings
 
@@ -73,7 +78,7 @@ python3 -m bloom_garden --mock --open
 - `bloom_garden/jetson.py` borrowing Jetson Server's LLM on start and giving it back on stop
 - `bin/bloom` the Jetson's `bloom` command: the systemd unit, on/off, boot, updates
 - `bloom_garden/firmware.py` the Pond image Garden serves
-- `bloom_garden/static/` dashboard (`index.html`), tree (`tree.html`), Pond in the browser (`pond.html`)
+- `bloom_garden/static/` dashboard with the Pond in the browser and the wordstream lab (`index.html`), tree (`tree.html`)
 - `tools/session_eval.py` plays scripted sessions against a model and checks what it wrote
 
 ## Choosing the language model
