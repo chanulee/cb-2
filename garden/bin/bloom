@@ -76,6 +76,7 @@ WantedBy=default.target
 
 def write_unit(config: dict) -> None:
     """(Re)write the unit when it differs; never through an old symlink."""
+    register_app()
     path = UNIT_DIR / UNIT
     text = unit_text(config)
     if path.is_file() and not path.is_symlink() and path.read_text() == text:
@@ -86,6 +87,22 @@ def write_unit(config: dict) -> None:
         path.unlink()
     path.write_text(text)
     systemctl("daemon-reload")
+
+
+def register_app() -> None:
+    """Tell Jetson Server that Bloom exists, so the Jetson Hub lists it with the other parts of
+    the server (on or off). One small file; Jetson Server only reads it."""
+    folder = Path("~/.config/jetson-server").expanduser()
+    if not folder.is_dir():
+        return
+    path = folder / "apps.d" / "bloom.json"
+    text = json.dumps({"name": "Bloom", "unit": UNIT}) + "\n"
+    try:
+        if not path.is_file() or path.read_text() != text:
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(text)
+    except OSError:
+        pass    # Bloom works the same without the entry
 
 
 def unit_active() -> bool:

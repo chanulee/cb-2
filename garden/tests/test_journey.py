@@ -1,5 +1,6 @@
 """The v2 session: step order, the tree on disk, and the session routes."""
 
+import io
 import json
 import tempfile
 import unittest
@@ -171,3 +172,31 @@ class SessionOverHttp(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CompactGrammarTests(unittest.TestCase):
+    """The local model is held to JSON without whitespace (pipeline.compact_grammar)."""
+
+    def test_each_schema_becomes_one_line_of_json(self):
+        from bloom_garden import journey, pipeline
+        question = pipeline.compact_grammar(journey.QUESTION_SCHEMA)
+        self.assertIn('"\\"depth_score\\":" ("100" | [1-9] [0-9] | [0-9]) "," "\\"question\\":" str', question)
+        self.assertIn('"[" str ("," str){2,3} "]"', pipeline.compact_grammar(journey.KEYWORDS_SCHEMA))
+        self.assertNotIn("question", pipeline.compact_grammar(journey.DEPTH_SCHEMA))
+
+    def test_the_local_model_gets_the_grammar_and_a_hosted_one_the_schema(self):
+        from bloom_garden import config as cfg, journey, pipeline
+        config = cfg.merge(cfg.DEFAULTS, {})
+        sent = []
+        original = pipeline.urlopen
+        pipeline.urlopen = lambda request, timeout=0: sent.append(json.loads(request.data)) or io.BytesIO(b"data: [DONE]\n")
+        try:
+            list(pipeline.complete_json(config, "s", "u", journey.DEPTH_SCHEMA, 40))
+            config["llm"]["provider"], config["gemini"]["api_key"] = "gemini", "k"
+            list(pipeline.complete_json(config, "s", "u", journey.DEPTH_SCHEMA, 40))
+        finally:
+            pipeline.urlopen = original
+        self.assertIn("grammar", sent[0])
+        self.assertNotIn("response_format", sent[0])
+        self.assertEqual(sent[1]["response_format"]["type"], "json_schema")
+        self.assertNotIn("grammar", sent[1])

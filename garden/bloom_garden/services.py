@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 import threading
+import time
 from collections import deque
 from pathlib import Path
 from urllib.error import URLError
@@ -167,6 +168,23 @@ class Services:
                 self.stt.detail = f"using the server already running at {self.stt.url}"
             return
         self.stt.start(stt_command(self.config, binary, model), model.name)
+        threading.Thread(target=self.warm_stt, daemon=True).start()
+
+    def warm_stt(self, wait_seconds: float = 90) -> None:
+        """Run one second of silence through whisper once it is up. The first transcription
+        sets up the GPU (3.9 s for the first real turn on the Jetson, 0.9 s for every later
+        one); this moves that wait to before anyone speaks."""
+        from .pipeline import SAMPLE_RATE, pcm_to_wav, transcribe
+
+        deadline = time.monotonic() + wait_seconds
+        while not healthy(self.stt.url):
+            if time.monotonic() > deadline or self.stt.process is None:
+                return
+            time.sleep(1)
+        try:
+            transcribe(self.config, pcm_to_wav(bytes(SAMPLE_RATE * 2)))
+        except (OSError, RuntimeError, ValueError):
+            pass    # the first real turn then pays for it, as before
 
     def restart_models(self) -> None:
         self.stt.stop()
