@@ -58,6 +58,20 @@ class Recorder:
         return {"call": line["id"], "reply": line["reply"]}
 
     def count(self) -> dict:
+        """Calls and flags in the file. The dashboard asks every two seconds, so the file is only
+        read again when it has changed."""
+        try:
+            stat = self.path.stat()
+            stamp = (stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            stamp = None
+        if stamp is not None and getattr(self, "_counted", (None, None))[0] == stamp:
+            return dict(self._counted[1])
+        result = self._count()
+        self._counted = (stamp, result)
+        return dict(result)
+
+    def _count(self) -> dict:
         calls = flags = 0
         try:
             with self.path.open(encoding="utf-8") as file:
