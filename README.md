@@ -88,8 +88,13 @@ Bloom is an app on top of it, and calls the same functions Jetson Server's own t
   the large part (2.9 GB for Qwen3.5-4B at load). Together about 3.4 GB of the 7.4 GB. With the
   desktop running that leaves about 1 GB; headless (`llm reboot headless`) leaves 2.5 to 4 GB.
   Do not run another model on Jetson Server at the same time.
-- **Shown in the Jetson Hub.** `bloom` writes `~/.config/jetson-server/apps.d/bloom.json`, and
-  the Hub's Server list then has a line "Bloom: On / Off".
+- **Shown in the Jetson Hub and Jetson Control.** `bloom` writes `~/.config/jetson-server/apps.d/bloom.json`
+  (on every `bloom on`, `bloom update` and install). The Hub's Server list then has a line "Bloom: On / Off",
+  and Jetson Control's **Apps** page shows Bloom: on/off, start at boot, version, Restart, Update, the log,
+  and Bloom's settings (model, words per minute, pause, opening line, session length, keeping model calls,
+  Pond self-updates). It reads and changes them through `bloom app info|set|run`
+  (`garden/bloom_garden/app_settings.py`); they are saved in `~/.config/bloom/garden.json` and used from
+  Bloom's next start.
 - **Updates** work like Jetson Server's: releases are git tags named `v1.2.3` (tags named
   `pond-v1.2.3` are Pond firmware); until the first tag exists, new commits on `main` count.
   `bloom update` and the dashboard's **Check for updates** button only fast-forward, and stop without

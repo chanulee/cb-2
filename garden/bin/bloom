@@ -9,6 +9,7 @@
   bloom boot on|off          start Bloom when the Jetson starts, even with nobody logged in
   bloom update [check]       install the newest Bloom release (check = only look)
   bloom open                 open the dashboard in a browser (desktop only)
+  bloom app info|set|run     for Jetson Control's Apps page (see bloom_garden/app_settings.py)
 
 Bloom runs on Jetson Server: the LLM, the website, power and SSH are managed with `llm`
 and Jetson Control. Bloom adds Garden (the Pond's server) and speech to text.
@@ -27,6 +28,7 @@ REPO_DIR = GARDEN_DIR.parent
 sys.path.insert(0, str(GARDEN_DIR))
 from bloom_garden import __version__, jetson  # noqa: E402
 from bloom_garden import config as cfg  # noqa: E402
+from bloom_garden import app_settings  # noqa: E402
 from bloom_garden import update  # noqa: E402
 
 UNIT = "bloom-garden.service"
@@ -92,12 +94,15 @@ def write_unit(config: dict) -> None:
 
 def register_app(config: dict) -> None:
     """Tell Jetson Server that Bloom exists: the Jetson Hub then lists it with an on/off switch
-    (which starts and stops this unit, like bloom on / off) and a button that opens the dashboard."""
+    (which starts and stops this unit, like bloom on / off) and a button that opens the dashboard,
+    and Jetson Control's Apps page shows its settings through `bloom app` (command)."""
     folder = Path("~/.config/jetson-server").expanduser()
     if not folder.is_dir():
         return
     path = folder / "apps.d" / "bloom.json"
-    text = json.dumps({"name": "Bloom", "unit": UNIT, "port": int(config["port"])}) + "\n"
+    text = json.dumps({"name": "Bloom", "unit": UNIT, "port": int(config["port"]),
+                       "about": "The Pond's server: speech to text, questions and the word stream",
+                       "command": [str(Path(__file__).resolve())]}) + "\n"
     try:
         if not path.is_file() or path.read_text() != text:
             path.parent.mkdir(exist_ok=True)
@@ -210,6 +215,46 @@ def cmd_boot(config: dict, enabled: bool) -> None:
     say("Start at boot: " + ("on (Bloom and the LLM load when the Jetson starts)" if enabled else "off"))
 
 
+# ---- Jetson Control's Apps page: bloom_garden/app_settings.py ----
+def status_line(config: dict) -> str:
+    status = garden_status(config)
+    if status is None:
+        return "Starting…" if unit_active() else "Off"
+    services = status["services"]
+    ponds = len(status.get("ponds") or [])
+    return (f"{'Ready' if status['ready'] else 'Not ready yet'} · LLM {services['llm']['state']} · "
+            f"speech {services['stt']['state']} · {ponds} Pond{'' if ponds == 1 else 's'} seen")
+
+
+def model_names() -> list[str]:
+    try:
+        return [model["name"] for model in jetson.jc().list_models()] if jetson.installed() else []
+    except (RuntimeError, OSError):
+        return []
+
+
+def cmd_app(config: dict, args: list[str]) -> None:
+    if args == ["info"]:
+        print(json.dumps({"version": f"{__version__} ({version()})", "status": status_line(config),
+                          "settings": app_settings.settings(config, model_names()),
+                          "actions": app_settings.ACTIONS}))
+    elif len(args) == 3 and args[0] == "set":
+        try:
+            value = app_settings.parse(args[1], args[2], model_names())
+            app_settings.save(args[1], value)
+        except (ValueError, OSError) as error:
+            print(error, file=sys.stderr)   # shown as it is in Jetson Control
+            sys.exit(1)
+        say("Saved. Restart Bloom to use it." if unit_active() else "Saved. Bloom uses it when it starts.")
+    elif args == ["run", "restart"]:
+        cmd_off(config)
+        cmd_on(cfg.load())
+    elif args == ["run", "update"]:
+        cmd_update(config, False)
+    else:
+        fail("use: bloom app info | bloom app set KEY VALUE | bloom app run restart|update")
+
+
 # ---- updates: bloom_garden/update.py, shared with Garden's dashboard ----
 def version() -> str:
     return update.version()
@@ -258,6 +303,8 @@ def main() -> None:
         cmd_boot(config, args[1] == "on")
     elif command == "update" and args[1:] in ([], ["check"]):
         cmd_update(config, args[1:] == ["check"])
+    elif command == "app":                  # used by Jetson Control
+        cmd_app(config, args[1:])
     elif command == "unit":                 # used by the installer
         write_unit(config)
     elif command == "open":
