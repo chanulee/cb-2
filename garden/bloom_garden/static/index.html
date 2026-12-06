@@ -98,6 +98,36 @@ background:radial-gradient(#9de7ed55,#9de7ed11 60%,transparent 70%);display:none
 #keys button{font:500 4.2cqw var(--sans);border-radius:99px;padding:2.6cqw;background:#131b1a;border:1px solid #36504d;color:#edf2ef;justify-content:center}
 #keys button:hover{background:#1c2a28}
 #hint{position:absolute;bottom:11%;width:100%;text-align:center;font:400 max(12px,3cqw) var(--sans);color:#7d8a85;padding:0 18%}
+#breath.listen{display:block;width:20%;animation:listen 1.2s ease-in-out infinite;background:radial-gradient(#9de7ed88,#9de7ed22 60%,transparent 70%)}
+@keyframes listen{0%,100%{transform:scale(.9)}50%{transform:scale(1.25)}}
+#screen.glow{animation:glow 2.4s ease-in-out infinite}
+@keyframes glow{0%,100%{box-shadow:0 0 0 0 #9de7ed00}50%{box-shadow:0 0 46px 8px #9de7ed66}}
+/* the Garden's touchscreen, beside the Pond: the tree as on tree.html */
+.rig{display:flex;gap:16px;flex-wrap:wrap;justify-content:center;align-items:flex-start;margin-bottom:16px}
+.rig figure{margin:0;display:grid;gap:8px;justify-items:center}
+.rig figcaption{font-size:13px;color:var(--dim)}
+#garden-screen{flex:1 1 230px;max-width:360px;align-self:stretch;display:flex;flex-direction:column}
+#mini-tree{flex:1;width:100%;min-height:240px;background:#0c1110;color:#edf2ef;border-radius:16px;padding:14px 16px;
+font:13px/1.65 ui-monospace,"DejaVu Sans Mono",Menlo,monospace;overflow:auto}
+#mini-tree .line{display:block;white-space:pre-wrap;padding-left:3ch;text-indent:-3ch}
+#mini-tree .stem{color:#4f625d} #mini-tree .said{color:#c9d4d0} #mini-tree .date{color:#5f726d}
+#mini-tree .name{color:#9de7ed;cursor:pointer;border-radius:4px} #mini-tree .name:hover,#mini-tree .name.chosen{background:#1c2a28}
+#mini-tree.locked .name{cursor:default} #mini-tree.locked .name:not(.chosen):hover{background:none}
+#mini-tree .grow{animation:grow 2.4s steps(40,end);display:inline-block;overflow:hidden;vertical-align:bottom}
+@keyframes grow{from{max-width:0}to{max-width:100%}}
+#pond-side{flex:0 1 300px}
+#pond-side #screen{width:min(300px,78vw);margin:0}
+/* what to do now, and the ten steps */
+.now{display:flex;gap:12px;align-items:flex-start}
+.now .no{width:30px;height:30px;border-radius:50%;background:var(--text);color:var(--inv);display:grid;place-items:center;font-weight:700;font-size:13px;flex:none}
+.now .phase{font-size:13px;color:var(--dim)}
+#say{margin-top:12px}
+.journey{list-style:none;display:flex;gap:4px;padding:0;margin:18px 0 6px}
+.journey li{flex:1;height:6px;border-radius:99px;background:var(--tile2)}
+.journey li.done{background:var(--accent)} .journey li.now{background:var(--text)} .journey li.skip{opacity:.3}
+.phases{display:flex;font-size:13px;color:var(--dim)} .phases span{text-align:left}
+button.hold{position:relative;overflow:hidden;background-image:linear-gradient(var(--tile2),var(--tile2));background-repeat:no-repeat;background-size:0 100%}
+button.hold.holding{background-size:100% 100%;transition:background-size .8s linear}
 
 .turn{padding:12px 0;border-top:1px solid var(--line)} .rows>.turn:first-child{border-top:0;padding-top:0}
 .turn p{margin:2px 0 0} .turn .bad{color:var(--red)}
@@ -182,23 +212,21 @@ padding:10px 18px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:3
     <div class="label">Try it</div>
     <section class="card" id="pond">
       <div class="head">
-        <div><h2>Pond in the browser</h2><div class="note" id="pond-note"></div></div>
-        <label class="switch" title="Let this page receive sessions started on the tree"><input type="checkbox" id="act">Act as a Pond</label>
+        <div><h2>Pond in the browser</h2><div class="note">A whole session as a person goes through it, from the tree to the tree growing. Type what you would say aloud.</div></div>
+        <button class="small" id="over" hidden>Start over</button>
       </div>
-      <div id="screen"><div id="ring"></div><div id="breath"></div><div id="word"></div><div id="full"></div><div id="keys"></div><div id="hint"></div></div>
-      <textarea id="say" placeholder="Type what you would say aloud">Today I kept putting off one phone call.</textarea>
-      <div class="acts">
-        <button class="primary" id="done" title="Ctrl+Enter">Say it</button>
-        <span class="meta" id="timing"></span>
-        <span class="sp"></span>
-        <button class="small" id="forget" title="Garden forgets the free conversation so far">Forget conversation</button>
+      <div class="rig">
+        <figure id="garden-screen"><div id="mini-tree"></div><figcaption>Garden screen</figcaption></figure>
+        <figure id="pond-side"><div id="screen"><div id="ring"></div><div id="breath"></div><div id="word"></div><div id="full"></div><div id="keys"></div><div id="hint"></div></div>
+          <figcaption id="where">Pond · on the Garden</figcaption></figure>
       </div>
-      <div class="acts" id="session-acts" hidden>
-        <button class="small" id="start">New session</button>
-        <button class="small" id="again">Repeat question</button>
-        <button class="small" id="finish" title="Same as holding Speak on the Pond">Go to closing</button>
-        <button class="small" id="flag" title="Marks the question on screen in calls.jsonl, so it is left out of training">Strange question</button>
-      </div>
+      <div class="now"><span class="no" id="step-no">1</span>
+        <div><div class="phase" id="step-phase"></div><h3 id="step-title"></h3><div class="note" id="step-what"></div></div></div>
+      <textarea id="say" hidden placeholder="Type what you would say aloud. Ctrl+Enter is Done."></textarea>
+      <div class="acts" id="step-acts"></div>
+      <ol class="journey" id="journey"></ol>
+      <div class="phases"><span style="flex:1">Before</span><span style="flex:2">Begin</span><span style="flex:5">Reflect</span><span style="flex:2">End</span></div>
+      <div class="meta" id="timing" style="margin-top:8px"></div>
     </section>
 
     <section class="card" id="sessions-card" hidden>
@@ -500,55 +528,166 @@ function wordstream(text, after, loop = false) {
 }
 
 /* ===================================================================================
-   Pond in the browser. Off: free turns from this page. On ("Act as a Pond"): the page
-   says hello like a Pond, so a branch touched on the tree can come here, and the answer
-   waits for the breathing circle as on the device.
+   Pond in the browser: the journey of interaction-v2/README.md, one step at a time.
+   It asks Garden for sessions in its own name and never says hello, so it never
+   counts as a Pond and never takes a session meant for a real one.
    =================================================================================== */
 const DEVICE = "pond-browser";
-let acting = false, breath = 8, session = null, busy = false, lastPrompt = "", sampling = false;
-const headers = () => acting ? {"Content-Type": "application/json", "X-Bloom-Device": DEVICE, "X-Bloom-Version": "browser"}
-                             : {"Content-Type": "application/json"};
-function clear() { stopWords(); sampling = false; $("full").textContent = ""; $("keys").replaceChildren(); $("breath").className = ""; }
+const HDR = {"Content-Type": "application/json", "X-Bloom-Device": DEVICE, "X-Bloom-Version": "browser"};
+const STEPS = [
+  null,
+  {phase: "Before", title: "Choose a branch", what: "Touch a branch on the Garden screen to continue that thought, or + new branch. Nothing notifies the person: they start."},
+  {phase: "Begin", title: "Pick up the Pond", what: "The Pond glows on the Garden, inviting the person to pick it up."},
+  {phase: "Begin", title: "Speak freely", what: "Talk about the day as to a friend. The Pond only listens: no text, no interruptions. On the Pond, the button or BOOT ends the turn."},
+  {phase: "Reflect", title: "Breathe", what: "Breathe with the circle for at least {breath} seconds. Meanwhile Garden turns the speech into text and picks phrases from it."},
+  {phase: "Reflect", title: "Choose a focus", what: "Touch the phrase you most want to look into. It becomes the session's Focus: the AI never sets the topic."},
+  {phase: "Reflect", title: "Answer the questions", what: "One question per answer, in your own voice, 2 to 4 times. The ring fills with the depth of what you say, not with time."},
+  {phase: "Reflect", title: "Assume the opposite", what: "Once per session, a question that shakes the view. No praise, agreement, advice or summary."},
+  {phase: "Reflect", title: "Last time's sentence", what: "Only on an existing branch: the closing sentence from last time, word for word. How does today connect with it?"},
+  {phase: "End", title: "Say it in one sentence", what: "Where have you arrived? One sentence of your own. Holding the button gets here early, once there is a Focus."},
+  {phase: "End", title: "Put the Pond back", what: "Your sentence comes back once and is kept word for word. Put the Pond back: the branch grows by how deep you went."},
+];
+const KIND_STEP = {opening: 3, socratic: 6, counter: 7, compare: 8, closing: 9};
+const EXAMPLES = {
+  opening: ["Today I kept putting off one phone call to my landlord. I felt heavy all day, and I'm not sure it was really about the call."],
+  socratic: ["I think I was afraid he would say no and I would have to argue, and I hate sounding unsure.",
+             "Maybe I expect people to be annoyed with me before they are. I rehearse what they'll say and then I don't call.",
+             "It's my own voice saying I should already know how to handle this. That's what makes it heavy."],
+  counter: ["If the opposite were true, the call would have been easy, and the heaviness came from something else: being tired of asking for things."],
+  compare: ["Last time I said I wanted to stop rehearsing conversations. Today I rehearsed one all day, so maybe it's the same thread."],
+  closing: ["I put things off when I'm afraid of sounding unsure, not because the thing itself is hard."],
+  free: ["Today I kept putting off one phone call."],
+};
+let mode = "idle", session = null, breath = 8, busy = false, lastPrompt = "", chosen = null, grew = "", resumed = false, example = 0;
+let treeData = {branches: []}, treeKey = "", breathTimer = null;
+
+function clear() { stopWords(); clearInterval(breathTimer); $("full").textContent = ""; $("keys").replaceChildren();
+  $("breath").className = ""; $("screen").classList.remove("glow"); hint(""); }
 const hint = text => { $("hint").textContent = text; };
 const ring = percent => $("ring").style.setProperty("--p", `${percent}%`);
-function idle() { clear(); ring(0); lastPrompt = "";
-  hint(acting ? "Touch a branch on the tree" : "Type below, then Say it"); }
+const btn = (label, onclick, cls = "") => el("button", {textContent: label, onclick, className: cls});
 
-function setActing(on) {
-  acting = on; $("act").checked = on;
-  try { localStorage.setItem("bloom-act-as-pond", on ? "1" : "0"); } catch (e) {}
-  $("session-acts").hidden = !on;
-  $("pond-note").textContent = on
-    ? "This page counts as a Pond now. A branch touched on the tree may come here instead of to a real Pond."
-    : "Free turns from this page. Turn on Act as a Pond to try sessions from the tree.";
-  session = null; idle();
-  if (on) hello();
+function currentStep() {
+  if (mode === "idle") return 1;
+  if (mode === "glow") return 2;
+  if (mode === "breathing") return session && session.focus ? KIND_STEP[session.kind] || 4 : 4;   // later breaths stay on their step
+  if (mode === "choosing" || mode === "thinking") return 5;
+  if (mode === "closing" || mode === "putback") return session || chosen !== null ? 10 : 3;
+  return session ? KIND_STEP[session.kind] || 3 : 3;
 }
 
-function show(view) {
-  session = view;
-  if (!view) { idle(); return; }
-  ring(view.progress);
-  if (view.stage === "choose") {
-    clear();
-    hint("What do I want to look at?");
-    $("keys").replaceChildren(...view.keywords.map(keyword =>
-      el("button", {textContent: keyword, onclick: () => step("/api/session/focus", {keyword})})));
-  } else if (view.stage === "speak" && view.prompt !== lastPrompt) {
-    hint("");
-    wordstream(view.prompt, () => hint("Speak, then Say it"));
+// Everything around the screen follows the mode: the step card, its buttons, the tree's lock.
+function setMode(next) {
+  mode = next;
+  const n = currentStep(), info = STEPS[n], free = !session && chosen === null;
+  $("step-no").textContent = n;
+  $("step-phase").textContent = free && n === 3 ? "Without a session" : `Step ${n} of 10 · ${info.phase}`;
+  $("step-title").textContent = mode === "breathing" ? STEPS[4].title : mode === "idle" && grew ? "The branch grew" : free && mode === "putback" ? "Put the Pond back" : info.title;
+  $("step-what").textContent = mode === "idle" && grew ? "The sentence is now a twig on the tree, longer the deeper the session went. Touch a branch to begin again."
+    : free && n === 3 ? "A free turn: with no branch chosen, the Pond answers once, as the firmware does today."
+    : (mode === "breathing" ? STEPS[4] : info).what.replace("{breath}", breath);
+  $("say").hidden = mode !== "listening";
+  $("mini-tree").classList.toggle("locked", mode !== "idle");
+  $("over").hidden = mode === "idle";
+  $("where").textContent = ["idle", "glow"].includes(mode) ? "Pond · on the Garden" : "Pond · in your hand";
+  const acts = [];
+  if (mode === "idle") acts.push(btn("Speak without a branch", () => { chosen = null; setMode("listening"); }),
+                                 btn("Forget free turns", async () => { if (await control("forget", "ctl-result")) toast("Garden forgot the free turns"); }, "small"));
+  if (mode === "glow") acts.push(btn("Pick up the Pond", pickUp, "primary"));
+  if (mode === "ready") {
+    acts.push(btn("Press to speak", () => setMode("listening"), "primary"));
+    if (session && session.focus && session.kind !== "closing") acts.push(holdButton());
+    if (session && session.kind === "socratic") acts.push(btn("Strange question", flag, "small"));
   }
+  if (mode === "listening") acts.push(btn("Done", done, "primary"), btn("Fill in an example", fillExample, "small"),
+                                      btn("Cancel", cancelSpeaking, "small"));
+  if (mode === "breathing") acts.push(btn("Skip the breathing", () => { skipBreath = true; }, "small"));
+  if (mode === "putback") acts.push(btn("Put the Pond back", putBack, "primary"));
+  $("step-acts").replaceChildren(...acts);
+  $("journey").replaceChildren(...STEPS.slice(1).map((step, i) => el("li", {title: `${i + 1}. ${step.title}`,
+    className: (i + 1 < n ? "done" : i + 1 === n ? "now" : "") + (i + 1 === 8 && chosen === "" ? " skip" : "")})));
+  if (mode === "listening") {           // the Pond shows no text while it listens
+    clear(); $("breath").className = "listen"; hint("Listening…");
+    $("say").value = ""; $("say").focus();
+  }
+  if (mode === "idle") { clear(); ring(0); hint("Choose a branch on the Garden"); drawTree(); }
 }
 
-// One step, then the reply. When acting as a Pond the breathing lasts at least `breath` seconds,
-// however fast Garden answers: the pause is part of the ritual.
+// The long press: hold for 0.8 s, as on the Pond, to go to the closing question.
+function holdButton() {
+  const b = btn("Hold to end", null, "hold");
+  let timer = null;
+  const stop = () => { clearTimeout(timer); b.classList.remove("holding"); };
+  b.onpointerdown = () => { b.classList.add("holding"); timer = setTimeout(() => { stop(); finish(); }, 800); };
+  b.onpointerup = b.onpointerleave = stop;
+  b.onclick = () => { if (!timer) toast("Hold it down"); };
+  return b;
+}
+
+async function choose(branch) {
+  if (mode !== "idle") return;
+  grew = "";
+  const r = await post("/api/session/start", {branch: branch || null}, HDR), data = await r.json().catch(() => ({}));
+  if (!data.session) { toast(data.error || "Garden didn't start a session"); return; }
+  session = data.session; chosen = branch || "";
+  drawTree(); clear(); ring(0);
+  $("screen").classList.add("glow"); hint("");
+  setMode("glow");
+}
+function pickUp() {
+  setMode("reading");
+  wordstream(session.prompt, () => { hint("Press to speak"); setMode("ready"); });
+}
+function cancelSpeaking() {
+  if (!session) { setMode("idle"); return; }
+  setMode("ready"); clear(); $("full").textContent = session.prompt; hint("Press to speak");
+}
+function done() {
+  const text = $("say").value.trim();
+  if (!text) { toast("Type what you would say first"); return; }
+  step("/api/text", {text});
+}
+function fillExample() {
+  const list = EXAMPLES[session ? session.kind : "free"] || EXAMPLES.free;
+  $("say").value = list[example++ % list.length];
+}
+async function flag() {
+  const data = await (await post("/api/flag", {}, HDR)).json().catch(() => ({}));
+  toast(data.ok ? "Marked as a strange question: it is left out of training" : data.error || "That didn't work");
+}
+async function finish() {
+  const data = await (await post("/api/session/finish", {}, HDR)).json().catch(() => ({}));
+  if (!data.session) { toast(data.error || "Not possible yet"); return; }
+  session = data.session; ring(session.progress); setMode("reading");
+  wordstream(session.prompt, () => { hint("Press to speak"); setMode("ready"); });
+}
+function putBack() {
+  grew = chosen === null ? "" : (session && session.branch) || "new";
+  session = null; chosen = null; treeKey = "";
+  setMode("idle"); loadTree();
+}
+async function startOver() {
+  await post("/api/session/cancel", {device: DEVICE}).catch(() => {});
+  session = null; chosen = null; grew = ""; busy = false; setMode("idle");
+}
+
+// One step, then the reply. After speaking the Pond breathes for at least `breath` seconds,
+// however fast Garden answers: the pause is part of the ritual. After a focus it doesn't.
+let skipBreath = false;
 async function step(path, body) {
   if (busy) return;
-  busy = true; clear(); $("breath").className = "on"; hint(""); $("timing").textContent = "";
+  busy = true; skipBreath = false; clear(); $("timing").textContent = "";
+  const breathe = path !== "/api/session/focus";
+  if (breathe) {
+    $("breath").className = "on"; $("breath").style.animationDuration = breath + "s";
+    let inhale = true; hint("Breathe in");
+    breathTimer = setInterval(() => { inhale = !inhale; hint(inhale ? "Breathe in" : "Breathe out"); }, breath * 500);
+    setMode("breathing");
+  } else { hint("…"); setMode("thinking"); }
   const started = Date.now();
   let reply = null, problem = "";
   try {
-    const response = await post(path, body, headers());
+    const response = await post(path, body, HDR);
     for (const line of (await response.text()).split("\n").filter(Boolean)) {
       const event = JSON.parse(line);
       if (event.type === "done") reply = event;
@@ -557,68 +696,75 @@ async function step(path, body) {
     }
   } catch (error) { problem = "Garden didn't answer."; }
   if (reply && reply.timing && reply.timing.total_ms)
-    $("timing").textContent = (reply.timing.first_word_ms ? "first word " + seconds(reply.timing.first_word_ms) + " · " : "") + "all " + seconds(reply.timing.total_ms);
-  const wait = acting && path !== "/api/session/focus" ? Math.max(0, breath * 1000 - (Date.now() - started)) : 0;
-  setTimeout(() => {
-    busy = false; clear(); refresh();
-    if (problem || !reply) { $("full").textContent = problem || "No answer."; lastPrompt = ""; return; }
-    if (!reply.session) { wordstream(reply.text); return; }                 // a free turn
-    if (reply.session.stage === "done") {
-      ring(100); session = reply.session;
-      wordstream(reply.text, () => {
-        hint("Put the Pond back on the Garden");
-        setTimeout(() => { if (session === reply.session) show(null); }, 6000);
-      });
-      return;
-    }
-    lastPrompt = ""; show(reply.session);
-  }, wait);
+    $("timing").textContent = "Garden took " + seconds(reply.timing.total_ms) + (reply.timing.stt_ms ? " (speech to text " + seconds(reply.timing.stt_ms) + ")" : "");
+  while (breathe && !skipBreath && Date.now() - started < breath * 1000) await new Promise(r => setTimeout(r, 100));
+  busy = false; clear(); refresh();
+  if (problem || !reply) { $("full").textContent = problem || "No answer."; setMode(session ? "ready" : "idle"); return; }
+  if (!reply.session) {                                       // a free turn
+    setMode("closing"); wordstream(reply.text, () => setMode("putback")); return;
+  }
+  session = reply.session; ring(session.progress);
+  if (session.stage === "done") {
+    setMode("closing");
+    wordstream(reply.text, () => { hint("Put the Pond back on the Garden"); setMode("putback"); });
+  } else if (session.stage === "choose") showKeywords();
+  else { setMode("reading"); wordstream(session.prompt, () => { hint("Press to speak"); setMode("ready"); }); }
+}
+function showKeywords() {
+  clear(); hint("What do I want to look at?");
+  $("keys").replaceChildren(...session.keywords.map(keyword =>
+    el("button", {textContent: keyword, onclick: () => step("/api/session/focus", {keyword})})));
+  setMode("choosing");
 }
 
-async function hello() {
-  if (!acting || busy || sampling) return;
-  try {
-    const data = await (await fetch("/api/hello", {headers: headers()})).json();
-    breath = data.breath_seconds;
-    if (!acting || busy || sampling) return;
-    if (!data.ready) { clear(); hint("Garden is loading its models"); return; }
-    if (data.session ? (!session || session.id !== data.session.id) : (session && session.stage !== "done")) { lastPrompt = ""; show(data.session); }
-    else if (!data.session && !session && !$("full").textContent && !$("word").textContent) idle();
-  } catch (error) { hint("Looking for Garden…"); }
+// ---- the Garden screen: the tree, as on tree.html ----
+const escapeHtml = text => String(text).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const day = t => new Date(t * 1000).toLocaleDateString(undefined, {month: "short", day: "numeric"});
+const twig = depth => "─".repeat(2 + Math.round((depth || 0) / 8));
+async function loadTree() {
+  try { treeData = await (await fetch("/api/tree")).json(); } catch (e) { return; }
+  const key = JSON.stringify(treeData.branches);
+  if (key !== treeKey) { treeKey = key; drawTree(); }
+}
+function drawTree() {
+  const lines = ['<span class="line stem">bloom</span>', '<span class="line stem">│</span>'];
+  const newest = Math.max(0, ...treeData.branches.flatMap(b => b.sessions.map(x => x.date)));
+  for (const branch of treeData.branches) {
+    lines.push(`<span class="line"><span class="stem">├─ </span><span class="name${branch.id === chosen ? " chosen" : ""}" data-branch="${branch.id}">${escapeHtml(branch.name)}</span></span>`);
+    branch.sessions.forEach((x, i) => {
+      const last = i === branch.sessions.length - 1;
+      const text = `<span class="stem">${last ? "└" : "├"}${twig(x.depth)} </span><span class="said">${escapeHtml(x.closing)}</span>  <span class="date">${day(x.date)}</span>`;
+      lines.push(`<span class="line"><span class="stem">│  </span>${grew && x.date === newest ? `<span class="grow">${text}</span>` : text}</span>`);
+    });
+    lines.push('<span class="line stem">│</span>');
+  }
+  lines.push(`<span class="line"><span class="stem">└─ </span><span class="name${chosen === "" ? " chosen" : ""}" data-branch="">+ new branch</span></span>`);
+  $("mini-tree").innerHTML = lines.join("");
+}
+$("mini-tree").addEventListener("click", event => {
+  const target = event.target.closest("[data-branch]");
+  if (target) choose(target.dataset.branch);
+});
+
+// After a reload: carry on with a session Garden still holds for this page.
+function resume(sessions) {
+  resumed = true;
+  const mine = sessions.find(x => x.device === DEVICE);
+  if (!mine || mode !== "idle") return;
+  session = mine; chosen = mine.branch || ""; ring(mine.progress);
+  if (mine.stage === "choose") showKeywords();
+  else { clear(); $("full").textContent = mine.prompt; lastPrompt = mine.prompt; hint("Press to speak"); setMode("ready"); }
 }
 
 function playSample() {
-  if (busy) return;
-  const loop = $("loop").checked;
-  wordstream($("sample").value, null, loop);
-  sampling = true;                    // hello() leaves the screen alone while a sample plays
-  if (!loop) setTimeout(() => { sampling = false; }, schedule($("sample").value).reduce((a, x) => a + x.ms + S.timing.gap, 0) + 3000);
+  if (mode !== "idle") { toast("Finish or start over the session first"); return; }
+  wordstream($("sample").value, () => setTimeout(() => { if (mode === "idle" && !busy) setMode("idle"); }, 4000), $("loop").checked);
 }
 
-$("done").onclick = () => {
-  const text = $("say").value.trim();
-  if (!text || busy) return;
-  if (acting) $("say").value = "";
-  step("/api/text", {text});
-};
-$("say").addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) $("done").click(); });
-$("act").onchange = () => setActing($("act").checked);
-$("again").onclick = () => { if (session && session.prompt) { lastPrompt = ""; show(session); } };
-$("flag").onclick = async () => {
-  const data = await (await post("/api/flag", {}, headers())).json().catch(() => ({}));
-  toast(data.ok ? "Marked as a strange question" : data.error || "That didn't work");
-};
-$("finish").onclick = async () => {
-  const data = await (await post("/api/session/finish", {}, headers())).json().catch(() => ({}));
-  if (data.session) { lastPrompt = ""; show(data.session); } else toast(data.error || "No session on this Pond");
-};
-$("start").onclick = async () => {
-  const data = await (await post("/api/session/start", {branch: null}, headers())).json().catch(() => ({}));
-  lastPrompt = ""; show(data.session);
-};
-$("forget").onclick = async () => { if (await control("forget", "ctl-result")) toast("Garden forgot the conversation"); };
+$("say").addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) done(); });
+$("over").onclick = startOver;
 $("play").onclick = playSample;
-$("loop").onchange = () => { if (sampling) playSample(); };
+$("loop").onchange = () => { if (mode === "idle" && $("word").textContent) playSample(); };
 $("sample").oninput = readout;
 $("reset").onclick = () => applyPreset(PRESETS[preset] ? preset : "pond");
 $("copy").onclick = async () => {
@@ -651,9 +797,8 @@ function render(s) {
     row("Speech to text", stt.state === "ready" ? (stt.detail || "Ready") : STATE[stt.state] || stt.state, stt.state),
     row("Visible to Ponds", discovery.state === "ready" ? "On" : "Off", discovery.state));
 
-  const ponds = s.ponds.filter(p => p.version !== "browser" || p.age_s < 120);
+  const ponds = s.ponds.filter(p => p.version !== "browser");
   $("ponds").replaceChildren(...(ponds.length ? ponds.map(p => {
-    if (p.version === "browser") return row("Pond in the browser", "this dashboard · " + ago(p.age_s), "ready");
     const live = p.age_s < 120, current = !fw || !p.version || p.version === fw.version;
     return row(p.id, [p.address, "firmware " + (p.version || "?") + (current ? "" : " (update to " + fw.version + ")"), live ? "online" : "last seen " + ago(p.age_s)].join(" · "),
                live ? (current ? "ready" : "old") : "missing");
@@ -668,6 +813,8 @@ function render(s) {
   $("about").replaceChildren(row("Version", s.version + " · " + s.release), row("Address", "http://" + host + ":" + s.port + "/"),
     row("Settings file", s.config_path), row("Data folder", s.settings.data_dir), row("Firmware from", s.firmware_repo));
 
+  if (!resumed) resume(s.sessions);
+  if (mode === "idle") loadTree();
   $("sessions-card").hidden = !s.sessions.length;
   $("sessions").replaceChildren(...s.sessions.map(x => {
     const bar = el("span", {className: "bar"}, el("i")); bar.firstChild.style.width = x.progress + "%";
@@ -744,13 +891,9 @@ $("fetch").onclick = async () => {
   if (result) { note("fw-result", "Garden now has " + result.version + "."); refresh(); }
 };
 
-buildLab(); sync();
-// /?pond=1 (where pond.html now leads) turns on Act as a Pond.
-const asked = new URLSearchParams(location.search).get("pond") === "1";
-setActing(asked || localStorage.getItem("bloom-act-as-pond") === "1");
+buildLab(); sync(); setMode("idle"); loadTree();
 refresh();
 setInterval(() => { if (document.visibilityState === "visible") refresh(); }, 2000);
-setInterval(hello, 1500);
 </script>
 </body>
 </html>

@@ -26,11 +26,13 @@ Two more pages:
   **+ new branch**. Put this page full screen on the Garden's display.
 - <http://localhost:8775/> is the dashboard, in three columns:
   - **Garden**: status, Ponds (with adding one and firmware), and Bloom on this Jetson.
-  - **Try it**: a Pond that runs in the browser (the round screen, the breathing, the
-    keyword choice, the ring) and the recent turns. You type what you would say. Off,
-    it sends free turns. With **Act as a Pond** on, it says hello like a Pond, so a
-    branch touched on the tree can come to it and a whole session can be tried before
-    any Pond hardware works. `/?pond=1` opens the dashboard with it on.
+  - **Try it**: the Pond in the browser and the recent turns. It walks through a whole
+    session as a person goes through it: a Garden screen with the tree beside the
+    round Pond screen, and below them the step you are on (1 to 10), what happens in
+    it and the buttons for it (Pick up the Pond, Press to speak, Done, Hold to end,
+    Put the Pond back). You type what you would say. With no branch chosen it sends a
+    free turn, as the firmware does today. It starts sessions in its own name and
+    never says hello, so it never takes a session meant for a real Pond.
   - **Lab**: the wordstream (the **Pond** preset is what the firmware does; the others
     are experiments), the settings in use, and the logs.
 
