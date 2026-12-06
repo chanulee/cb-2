@@ -2,7 +2,7 @@
 
 Status: the Garden side is implemented (`garden/bloom_garden/journey.py`, `store.py`,
 `static/tree.html`) and can be tried end to end with the Pond in the browser
-(`static/pond.html`). The Pond firmware does not speak it yet. The choices made while
+on the dashboard (`static/index.html`), which follows the steps below one by one. The Pond firmware does not speak it yet. The choices made while
 implementing are listed at the end, under "Decisions taken in the implementation".
 
 - Paper: Singh, Taneja, Guan, Ghosh. *Protecting Human Cognition in the Age of AI*. Tools for Thought at CHI '25. arXiv:2502.12447v3.

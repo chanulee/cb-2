@@ -143,5 +143,5 @@ Garden sends the push to every Pond that said hello in the last two minutes.
 ## Dashboard
 
 `GET /` and `GET /api/status` serve the dashboard. `GET /tree.html` is the tree screen
-The dashboard includes a Pond that runs in the browser (`/?pond=1` turns it on; `/pond.html` leads there). `POST /api/control/{quit,
+The dashboard includes a Pond that runs in the browser (`/pond.html` leads there). It starts sessions in its own name (`X-Bloom-Device: pond-browser`) and never sends a hello, so it never takes a session meant for a real Pond. `POST /api/control/{quit,
 restart-models,forget,fetch-firmware,push-firmware,delete-branch}` are accepted from the Jetson itself only.

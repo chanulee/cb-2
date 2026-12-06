@@ -63,7 +63,7 @@ bloom open tree.html
 ```
 
 나무 화면에서 **+ new branch**를 누르면 Pond에 첫 질문이 뜹니다. Pond가 아직 없으면
-대시보드에서 **Act as a Pond**를 켜고 브라우저 Pond를 씁니다 (`bloom open pond.html`도 그곳으로 갑니다).
+대시보드의 브라우저 Pond를 씁니다. 옆의 Garden 화면에서 가지를 누르고, Pond를 집고, 말하고, 숨 쉬는 순서를 한 단계씩 따라갑니다 (`bloom open pond.html`도 그곳으로 갑니다).
 
 질문이 이상하다 싶으면 브라우저 Pond의 **Strange question**을 누릅니다. 그 질문은 표시가
 남아 나중에 모델을 학습시킬 때 빠집니다. (Pond 기기에는 이 버튼이 아직 없습니다.)

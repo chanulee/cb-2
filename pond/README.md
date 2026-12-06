@@ -95,5 +95,5 @@ check on a device:
 4. **BOOT button.** GPIO 0 is read as the talk button.
 5. **Session screens.** The keyword buttons, the prompt text left on screen, the ring
    and the breathing circle were laid out without seeing them. Compare each step with
-   the Pond in the browser on the dashboard (`http://<jetson>.local:8775/?pond=1`), which shows what
+   the Pond in the browser on the dashboard (`http://<jetson>.local:8775/#pond`), which shows what
    the firmware is meant to do.
