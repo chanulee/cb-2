@@ -84,6 +84,12 @@ LLM(GPU의 llama.cpp), 80번 포트의 Jetson Hub, 전원·SSH·Tailscale 설정
 - **메모리.** Bloom이 꺼져 있으면 쓰지 않습니다. 켜져 있으면 Garden(작은 파이썬 프로세스),
   `base.en` whisper-server, 그리고 가장 큰 LLM(Qwen3.5-4B 약 3 GB)입니다. 그동안 Jetson
   Server에서 다른 모델을 함께 돌리지 마세요.
+- **Jetson Hub와 Jetson Control에 표시.** `bloom`이 `~/.config/jetson-server/apps.d/bloom.json`을
+  씁니다(`bloom on`, `bloom update`, 설치 때마다). Hub의 서버 목록에 "Bloom: 켜짐/꺼짐" 줄이 생기고,
+  Jetson Control의 **Apps** 페이지에서 켜기/끄기, 부팅 시 시작, 버전, 재시작, 업데이트, 로그와 Bloom 설정
+  (모델, 분당 단어 수, 쉼, 첫 문장, 세션 길이, 모델 호출 기록, Pond 자동 업데이트)을 관리합니다.
+  `bloom app info|set|run`(`garden/bloom_garden/app_settings.py`)으로 읽고 바꾸며, 설정은
+  `~/.config/bloom/garden.json`에 저장되어 Bloom을 다음에 켤 때부터 적용됩니다.
 - **업데이트**는 Jetson Server와 같은 방식입니다. 릴리스는 `v1.2.3` 형식의 git 태그이고
   (`pond-v1.2.3` 태그는 Pond 펌웨어), 첫 태그가 생기기 전에는 `main`의 새 커밋이 업데이트입니다.
   `bloom update`는 fast-forward만 하고, `~/cb-2`의 파일이 수정돼 있으면 아무것도 바꾸지 않고
